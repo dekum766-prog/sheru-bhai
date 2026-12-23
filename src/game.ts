@@ -167,7 +167,7 @@ export class Game {
     this.hud = new Hud(low, this.city.colliders);
     this.markers = new MarkerSystem(this.scene);
     this.player = new PlayerController(this.scene, this.camera, this.input, this.audio, this.city.colliders);
-    this.weapons = new Weapons(this.scene, this.audio, this.player.rig.armR);
+    this.weapons = new Weapons(this.scene, this.audio, this.player.rig.armL);
 
     this.goons = POI.goons.map(
       (g) => new Goon(this.scene, g.x, g.z, Math.atan2(POI.spawn.x - g.x, POI.spawn.z - g.z), this.city.colliders)

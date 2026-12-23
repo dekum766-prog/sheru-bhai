@@ -8,8 +8,8 @@ import { Vehicle, VEHICLE_DEFS, VEHICLE_SPAWNS, buildVehicleMesh } from '../worl
 
 const ATTACK_TIME = 0.34;
 /** Over-the-shoulder aim camera: boom length, right-shoulder offset, pivot height. */
-const AIM_DIST = 3.5;
-const AIM_SHOULDER = 0.9;
+const AIM_DIST = 3.85;
+const AIM_SHOULDER = 1.25;
 const AIM_PIVOT_Y = 1.5;
 /** Heli flight: resting hover height, floor, ceiling and climb rate (m, m/s). */
 const HELI_HOVER_Y = 2.8;
@@ -231,15 +231,15 @@ export class PlayerController {
       if (this.reloadT > 0) {
         const p = 1 - this.reloadT / Math.max(0.01, this.reloadDur);
         const dip = Math.sin(Math.min(1, p) * Math.PI);
-        this.rig.armR.rotation.x = -0.55 - dip * 0.3;
-        this.rig.armR.rotation.z = -0.16;
-        this.rig.armL.rotation.x = -0.5 - dip * 0.35;
-        this.rig.armL.rotation.z = 0.28;
+        this.rig.armL.rotation.x = -0.55 - dip * 0.3;
+        this.rig.armL.rotation.z = 0.16;
+        this.rig.armR.rotation.x = -0.5 - dip * 0.35;
+        this.rig.armR.rotation.z = -0.28;
       } else {
-        this.rig.armR.rotation.x = -1.42 - kick * 0.34;
-        this.rig.armR.rotation.z = 0.4;
-        this.rig.armL.rotation.x = -0.5 - kick * 0.1;
-        this.rig.armL.rotation.z = 0.3;
+        this.rig.armL.rotation.x = -1.3 - kick * 0.34;
+        this.rig.armL.rotation.z = -0.34;
+        this.rig.armR.rotation.x = -0.85 - kick * 0.1;
+        this.rig.armR.rotation.z = -0.3;
       }
       // keep the sprint lean under the aim override (aim otherwise flattens the torso)
       this.rig.body.rotation.x = -kick * 0.05 + 0.17 * this.sprintAmt * this.moveAmt;

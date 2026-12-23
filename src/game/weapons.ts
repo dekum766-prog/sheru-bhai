@@ -107,18 +107,20 @@ export class Weapons {
   private lightT = 0;
   private emptyCd = 0;
 
-  constructor(scene: THREE.Scene, private audio: GameAudio, armR: THREE.Group) {
+  constructor(scene: THREE.Scene, private audio: GameAudio, arm: THREE.Group) {
     this.mags = { pistol: WEAPON_DEFS.pistol.magSize, smg: WEAPON_DEFS.smg.magSize, shotgun: WEAPON_DEFS.shotgun.magSize };
     this.reserves = { ...START_RESERVE };
     this.guns = {} as Record<GunId, GunMesh>;
 
-    // guns are parented to the right arm so they follow the aim / recoil pose
+    // gun arm is the camera-side shoulder so the gun stays visible in the aim cam
     for (const id of GUN_IDS) {
       const gun = buildGunMesh(id);
       gun.root.rotation.x = Math.PI / 2;
-      gun.root.position.set(0, -0.72, 0.04);
+      // clamped on the outer side of the bulky fist so the barrel stays clear of the mane
+      gun.root.position.set(-0.17, -0.84, 0.02);
+      gun.root.scale.setScalar(1.3);
       gun.root.visible = false;
-      armR.add(gun.root);
+      arm.add(gun.root);
       this.guns[id] = gun;
     }
 

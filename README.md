@@ -49,4 +49,11 @@ Three.js, Vite, TypeScript. Everything is procedural: city geometry, characters,
 
 ## Deploy
 
-Pushes to `main` are built and published to GitHub Pages by `.github/workflows/deploy.yml`.
+The live site at <https://dekum69.github.io/sheru-bhai/> is served by GitHub Pages from the `gh-pages` branch. To publish a new build:
+
+```bash
+npm run build
+# copy the contents of dist/ (plus an empty .nojekyll) to the gh-pages branch and push it
+```
+
+`vite.config.ts` uses `base: './'`, so the build works from any sub-path.
