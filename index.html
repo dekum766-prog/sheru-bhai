@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a0f08" />
+    <title>Sheru Bhai: Turban Turban — Ghop Ghop City</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦁</text></svg>" />
+    <script type="module" crossorigin src="./assets/index-CR5v-CUJ.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CTZPl3qH.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <!-- ===== HUD ===== -->
+      <div id="hud" class="ui-hidden">
+        <div id="minimap-wrap" title="Open full map">
+          <canvas id="minimap" width="140" height="140"></canvas>
+          <div id="district-tag">CHAI CHOWK</div>
+          <div id="map-chip">MAP <kbd>M</kbd></div>
+        </div>
+
+        <div id="currency">
+          <div class="cur-label">GHOP GHOP DOLLARS</div>
+          <div class="cur-value">Ĝ$ <span id="money">0</span></div>
+          <button id="fs-btn" type="button" title="Toggle fullscreen">⛶ FULLSCREEN</button>
+        </div>
+
+        <div id="mission-bar">
+          <div id="mission-title">Chai, Tapri aur Turban</div>
+          <div id="mission-obj">—</div>
+          <div id="mission-timer" class="ui-hidden">45</div>
+        </div>
+
+        <div id="weapon-hud">
+          <div id="weapon-top">
+            <span id="weapon-name">GHOP GUN</span>
+            <span id="weapon-ammo"><b id="weapon-mag">12</b><span id="weapon-reserve">/ 48</span></span>
+          </div>
+          <div id="weapon-reload"><div id="weapon-reload-fill"></div></div>
+          <div id="weapon-slots">
+            <button class="wslot" data-slot="0"><kbd>1</kbd>SLAP</button>
+            <button class="wslot" data-slot="1"><kbd>2</kbd>GHOP GUN</button>
+            <button class="wslot" data-slot="2"><kbd>3</kbd>BLASTER</button>
+            <button class="wslot" data-slot="3"><kbd>4</kbd>BARA BHAI</button>
+          </div>
+        </div>
+
+        <div id="hp-wrap"><div id="hp-fill"></div></div>
+
+        <div id="prompt" class="ui-hidden">
+          <span class="key" id="prompt-key">E</span><span id="prompt-text"></span>
+        </div>
+
+        <button id="taxi-btn" type="button">🛺 AUTO TAXI <kbd>T</kbd></button>
+
+        <div id="toast-wrap"></div>
+
+        <div id="lock-hint" class="ui-hidden"><b>🖱 CLICK</b> karo — phir mouse se camera ghoomega</div>
+
+        <div id="joy" class="ui-hidden">
+          <div id="joy-base"><div id="joy-nub"></div></div>
+        </div>
+        <div id="touch-btns" class="ui-hidden">
+          <div class="tcol">
+            <button id="btn-swap" class="tbtn">SWAP</button>
+            <button id="btn-jump" class="tbtn">JUMP</button>
+          </div>
+          <div class="tcol">
+            <button id="btn-act" class="tbtn">ACT</button>
+            <button id="btn-fire" class="tbtn">FIRE</button>
+          </div>
+        </div>
+
+        <div id="crosshair" class="ui-hidden">
+          <i class="ch-t"></i><i class="ch-b"></i><i class="ch-l"></i><i class="ch-r"></i><span class="ch-dot"></span>
+        </div>
+        <div id="lock-box" class="ui-hidden"><i></i><i></i><i></i><i></i></div>
+        <div id="hitmark" class="ui-hidden">✕</div>
+
+        <div id="flash"></div>
+        <div id="vignette"></div>
+      </div>
+
+      <!-- ===== FULL MAP ===== -->
+      <div id="fullmap" class="ui-hidden">
+        <div id="map-card">
+          <div id="map-head">
+            <div id="map-title">GHOP GHOP CITY <span>· FULL MAP</span></div>
+            <button id="map-close">✕ CLOSE</button>
+          </div>
+          <div id="map-canvas-wrap">
+            <canvas id="fullmap-canvas" width="1024" height="1024"></canvas>
+          </div>
+          <div id="map-legend">
+            <span><i class="lg lg-player"></i>Sheru</span>
+            <span><i class="lg lg-bike"></i>Vehicle</span>
+            <span><i class="lg lg-obj"></i>Objective</span>
+            <span><i class="lg lg-goon"></i>Goon</span>
+            <span><i class="lg lg-npc"></i>NPC / Tapri</span>
+            <span><i class="lg lg-water"></i>Sea / Port</span>
+          </div>
+          <div id="map-npc">
+            <span><b class="np np-p">P</b>Papa Jack Tapri</span>
+            <span><b class="np np-o">O</b>Hakla Oggy</span>
+            <span><b class="np np-s">S</b>Sharma Ji</span>
+            <span><b class="np np-c">C</b>Port Customer</span>
+          </div>
+          <div id="map-foot"><kbd>M</kbd> / <kbd>Esc</kbd> = close · game paused · emoji pins = districts · 🛺 Ghop Auto se Auto Taxi fast-travel (Ĝ$ fare)</div>
+        </div>
+      </div>
+
+      <!-- ===== AUTO TAXI FAST TRAVEL ===== -->
+      <div id="taxi" class="ui-hidden">
+        <div id="taxi-card">
+          <div id="taxi-head">
+            <div id="taxi-title">🛺 GHOP AUTO TAXI <span>· kahan jaana hai?</span></div>
+            <button id="taxi-close">✕ CLOSE</button>
+          </div>
+          <div id="taxi-wallet">Wallet: Ĝ$ <b id="taxi-money">0</b> · fare distance ke hisaab se</div>
+          <div id="taxi-list"></div>
+          <div id="taxi-foot"><kbd>T</kbd> / <kbd>Esc</kbd> = close · auto ke saath aap bhi pahunchoge · game paused</div>
+        </div>
+      </div>
+
+      <!-- ===== DIALOGUE ===== -->
+      <div id="dialogue" class="ui-hidden">
+        <div id="dlg-card">
+          <img id="dlg-portrait" alt="" draggable="false" />
+          <div id="dlg-body">
+            <div id="dlg-name">Papa Jack</div>
+            <div id="dlg-text"></div>
+            <button id="dlg-next">NEXT ▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== MISSION PASSED CELEBRATION ===== -->
+      <div id="celebrate" class="ui-hidden">
+        <div id="confetti"></div>
+        <div id="cel-inner">
+          <div id="cel-banner">
+            <div class="cel-small">MISSION PASSED</div>
+            <div class="cel-big">TURBAN TURBAN!</div>
+            <div class="cel-reward">+ Ĝ$ <span id="cel-reward">250</span></div>
+            <div class="cel-from">reward from <span id="cel-from">Papa Jack</span></div>
+          </div>
+          <div id="cel-yt">
+            <div class="yt-head">🎉 Turban Turban Celebration</div>
+            <div class="yt-wrap">
+              <video id="cel-video" title="Sheru bhai turban turban" playsinline loop preload="auto"></video>
+            </div>
+            <button id="yt-retry" class="mini-btn">▶ Video nahi chala? Tap to play</button>
+            <button id="cel-continue" class="big-btn">CONTINUE ▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== MENU ===== -->
+      <div id="menu">
+        <div id="menu-shade"></div>
+        <div id="menu-bottom">
+          <div id="menu-title">SHERU BHAI: TURBAN TURBAN <span>— GHOP GHOP CITY</span></div>
+          <div id="menu-btns">
+            <button id="btn-start" class="big-btn">START GAME ▶</button>
+            <button id="btn-continue" class="ghost-btn ui-hidden">CONTINUE</button>
+            <button id="btn-fs" class="ghost-btn" type="button">⛶ FULLSCREEN</button>
+          </div>
+          <div id="menu-hint">
+            WASD move · LMB shoot + cursor lock (phir mouse = look) · RMB aim / lock-on · 1-4 weapons · R reload · F turban-slap · E interact / vehicle · Space jump · Shift sprint · M full map · Ghop Auto mein T = Auto Taxi fast-travel (Ĝ$ fare) · Heli: hold Space up / Shift down · Hold FIRE (touch) = aim + auto lock
+          </div>
+          <div id="menu-note">Act 1: Chai Chowk + 12 outer districts · Open world free roam · Best in fullscreen ⛶ · Sound on 🔊</div>
+        </div>
+      </div>
+
+      <div id="loading"><div class="load-box">🦁 Brewing chai &amp; building Ghop Ghop City…</div></div>
+    </div>
+
+  </body>
+</html>
