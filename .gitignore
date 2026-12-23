@@ -1,0 +1,7 @@
+node_modules/
+dist/
+vibe_images/
+ref/
+*.out
+*.log
+.DS_Store
