@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildBikeMesh, buildPart, box, cyl, glow, sphere, toon, torus } from './characters';
 import { POI } from './layout';
 import { Collider } from '../engine/collide';
+import type { EngineKind } from '../engine/audio';
 
 export type VehicleId =
   | 'bike'
@@ -78,6 +79,9 @@ export interface VehicleMesh {
   siren?: Siren;
   lowrider?: boolean;
 }
+
+/** Minimal mesh handle for ambient traffic (no steering, rotors or sirens needed). */
+export type TrafficMesh = Pick<VehicleMesh, 'root' | 'wheels'>;
 
 export interface Vehicle {
   def: VehicleDef;
@@ -1226,6 +1230,37 @@ export const VEHICLE_DEFS: Record<VehicleId, VehicleDef> = {
 };
 
 export const VEHICLE_IDS = Object.keys(VEHICLE_DEFS) as VehicleId[];
+
+const ENGINE_KIND: Record<VehicleId, EngineKind | null> = {
+  bike: 'bike',
+  scooter: 'scooter',
+  cycle: null, // pedal power — only the bell rings
+  auto: 'auto',
+  hatchback: 'car',
+  taxi: 'car',
+  suv: 'van',
+  muscle: 'muscle',
+  sports: 'sport',
+  supercar: 'super',
+  lowrider: 'muscle',
+  pickup: 'van',
+  van: 'van',
+  bus: 'truck',
+  truck: 'truck',
+  tractor: 'tractor',
+  golfcart: 'cart',
+  monster: 'muscle',
+  buggy: 'sport',
+  police: 'muscle',
+  ambulance: 'truck',
+  limo: 'car',
+  heli: 'heli',
+};
+
+/** Engine voice family for a vehicle id (null = no engine voice, e.g. the cycle). */
+export function vehicleEngineKind(id: VehicleId): EngineKind | null {
+  return ENGINE_KIND[id];
+}
 
 /** Where each ride is parked in Chai Chowk at game start. */
 export const VEHICLE_SPAWNS: { id: VehicleId; x: number; z: number; yaw: number }[] = [

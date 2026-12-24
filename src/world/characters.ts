@@ -651,52 +651,6 @@ export function buildBikeMesh(): BikeMesh {
   return { root, wheelF, wheelR, button: new THREE.Mesh(sphere(0.01), glow(0xffffff)) };
 }
 
-export interface AutoMesh {
-  root: THREE.Group;
-  wheels: THREE.Group[];
-}
-
-/** Auto-rickshaw (ambient traffic + parked prop). Faces +Z. */
-export function buildAutoMesh(seed = 1): AutoMesh {
-  const R = rng(seed * 53 + 3);
-  const bodyC = [0xf2c14e, 0x2f9e5b, 0x1f8f8f, 0xd94f3d][Math.floor(R() * 4)];
-  const yellow = toon(0xf2c14e);
-  const green = toon(0x2f9e5b);
-  const bodyM = toon(bodyC === 0xf2c14e ? 0x2f9e5b : bodyC);
-  const roof = toon(0x1c1e22);
-  const glass = toon(0x1e2a33);
-  const tyre = toon(0x17181b);
-
-  const root = new THREE.Group();
-  root.add(
-    buildPart([
-      { g: box(1.3, 0.55, 2.1), m: green, p: [0, 0.62, 0] },
-      { g: box(1.24, 0.6, 1.9), m: yellow, p: [0, 1.18, -0.08] },
-      { g: box(1.32, 0.1, 2.0), m: roof, p: [0, 1.56, -0.08] },
-      { g: box(1.08, 0.52, 0.06), m: glass, p: [0, 1.2, 0.86], r: [-0.12, 0, 0] },
-      { g: box(0.06, 0.5, 0.9), m: glass, p: [-0.62, 1.2, 0.28] },
-      { g: box(0.06, 0.5, 0.9), m: glass, p: [0.62, 1.2, 0.28] },
-      { g: box(1.06, 0.28, 0.3), m: bodyM, p: [0, 0.74, 1.06] },
-      { g: sphere(0.09), m: glow(0xfff1c2), p: [0, 0.74, 1.23] },
-      { g: sphere(0.05), m: glow(0xff3b2f), p: [-0.45, 0.66, -1.06] },
-      { g: sphere(0.05), m: glow(0xff3b2f), p: [0.45, 0.66, -1.06] },
-    ])
-  );
-  const wheelMat = tyre;
-  const mk = (x: number, z: number) => {
-    const wg = new THREE.Group();
-    const m = new THREE.Mesh(cyl(0.26, 0.26, 0.15, 10), wheelMat);
-    m.rotation.z = Math.PI / 2;
-    m.castShadow = true;
-    wg.add(m);
-    wg.position.set(x, 0.26, z);
-    root.add(wg);
-    return wg;
-  };
-  const wheels = [mk(0, 0.92), mk(-0.62, -0.68), mk(0.62, -0.68)];
-  return { root, wheels };
-}
-
 export interface BulldozerMesh {
   root: THREE.Group;
   led: THREE.Mesh;

@@ -4,7 +4,8 @@ import { Input } from '../engine/input';
 import { GameAudio } from '../engine/audio';
 import { makeSheru, updateRig, Rig } from '../world/characters';
 import { WORLD, POI } from '../world/layout';
-import { Vehicle, VEHICLE_DEFS, VEHICLE_SPAWNS, buildVehicleMesh } from '../world/vehicles';
+import { Vehicle, VEHICLE_DEFS, VEHICLE_SPAWNS, buildVehicleMesh, vehicleEngineKind } from '../world/vehicles';
+import { surfaceAt } from '../world/outskirts';
 
 const ATTACK_TIME = 0.34;
 /** Over-the-shoulder aim camera: boom length, right-shoulder offset, pivot height. */
@@ -37,6 +38,9 @@ export class PlayerController {
   vehicles: Vehicle[] = [];
   riding: Vehicle | null = null;
   attackT = 0;
+  /** 0..1 motion level for the wind bed: sprinting on foot, speed while driving. */
+  envSpeed = 0;
+  private stepPhase = 0.3;
 
   // gun pose inputs, fed by the weapon system every frame
   aiming = false;
@@ -199,6 +203,7 @@ export class PlayerController {
       else {
         this.moveAmt = damp(this.moveAmt, 0, 10, dt);
         this.sprintAmt = damp(this.sprintAmt, 0, 6, dt);
+        this.envSpeed = damp(this.envSpeed, 0, 6, dt);
         updateRig(this.rig, dt, this.moveAmt, time, this.sprintAmt);
       }
       this.updateBlobs();
@@ -291,6 +296,7 @@ export class PlayerController {
       this.moveAmt = damp(this.moveAmt, 0, 10, dt);
     }
     this.sprintAmt = damp(this.sprintAmt, run ? 1 : 0, 7, dt);
+    this.envSpeed = damp(this.envSpeed, speedIn > 0.06 ? (run ? 1 : this.aiming ? 0.3 : 0.6) : 0, 5, dt);
 
     // with a gun equipped the body faces the camera direction (strafe-style aiming)
     if (this.aiming) this.yaw = dampAngle(this.yaw, this.camYaw + Math.PI, 22, dt);
@@ -304,9 +310,21 @@ export class PlayerController {
     this.y += this.vy * dt;
     this.vy -= 22 * dt;
     if (this.y <= 0) {
+      if (!this.grounded && this.vy < -3.5) this.audio.footstep(surfaceAt(this.x, this.z), 1.3, true);
       this.y = 0;
       this.vy = 0;
       this.grounded = true;
+    }
+
+    // footsteps: cadence follows aim-walk / walk / sprint, sound follows the surface
+    if (this.grounded && speedIn > 0.06) {
+      this.stepPhase += dt * (run ? 3.4 : this.aiming ? 2.0 : 2.7);
+      if (this.stepPhase >= 1) {
+        this.stepPhase -= 1;
+        this.audio.footstep(surfaceAt(this.x, this.z), run ? 1 : this.aiming ? 0.6 : 0.8);
+      }
+    } else {
+      this.stepPhase = Math.min(this.stepPhase, 0.35);
     }
 
     // collide (outskirts run `WORLD.far` metres; the Ghotam Sea always stops you on the east)
@@ -394,7 +412,9 @@ export class PlayerController {
     v.pitch = damp(v.pitch, heli ? (0.14 * v.speed) / d.top : 0, 5, dt);
     v.steerVis = damp(v.steerVis, bike || heli ? 0 : -steer * 0.42, 10, dt);
 
-    if (!d.silent) this.audio.engineSet(clamp(sp / d.top, 0, 1), throttle);
+    const speedNorm = clamp(sp / d.top, 0, 1);
+    this.envSpeed = damp(this.envSpeed, speedNorm, 4, dt);
+    if (!d.silent) this.audio.engineSet(speedNorm, throttle);
   }
 
   /** Circle-vs-world test at front/centre/rear so long vehicles don't clip their nose in. */
@@ -518,6 +538,14 @@ export class PlayerController {
       this.rig.root.visible = false;
     }
     if (v.def.kind === 'heli') this.labelHeliBtns(true);
+    const engineKind = vehicleEngineKind(v.def.id);
+    if (engineKind) {
+      this.audio.engineStart(engineKind);
+      this.audio.engineSet(0, 0);
+    } else {
+      this.audio.engineStop();
+      this.audio.sfx('bell'); // cycle: tring-tring instead of an engine
+    }
     this.audio.sfx('hit');
     return true;
   }
@@ -543,6 +571,7 @@ export class PlayerController {
     this.labelHeliBtns(false);
     this.mode = 'foot';
     this.riding = null;
+    this.envSpeed = 0;
     this.audio.engineStop();
     this.audio.engineSet(0, 0);
 

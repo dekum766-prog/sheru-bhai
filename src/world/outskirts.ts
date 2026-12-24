@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { Collider } from '../engine/collide';
 import { rng } from '../engine/textures';
-import { toon, glow, buildPart, sphere, box, cyl, cone, MeshSpec, buildAutoMesh, AutoMesh } from './characters';
+import { toon, glow, buildPart, sphere, box, cyl, cone, MeshSpec } from './characters';
 import { WORLD } from './layout';
+import { VEHICLE_DEFS, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
+import type { EngineKind, FootSurface, TrafficAudio } from '../engine/audio';
 
 export interface MapCard {
   x0: number;
@@ -101,6 +103,25 @@ const CARD_GROUND: Record<Biome, string> = {
   fields: '#6f8f52', village: '#a08a66', grove: '#5f8a54', rocky: '#a58a62',
   godown: '#8a8578', bustee: '#9a8168', maidan: '#7e9360', coast: '#8c9a66',
 };
+const SURFACE_BY_BIOME: Record<Biome, FootSurface> = {
+  fields: 'grass', village: 'dirt', grove: 'grass', rocky: 'gravel',
+  godown: 'concrete', bustee: 'dirt', maidan: 'grass', coast: 'grass',
+};
+
+/** Ground material under a world position (drives surface-aware footsteps). */
+export function surfaceAt(x: number, z: number): FootSurface {
+  if (Math.abs(x) <= CITY && Math.abs(z) <= CITY) return 'concrete';
+  if (x >= SEA_X) return 'sand';
+  const cx = Math.floor(x / CHUNK);
+  const cz = Math.floor(z / CHUNK);
+  const lx = x - cx * CHUNK;
+  const lz = z - cz * CHUNK;
+  const coast = cx === 1;
+  // road + sidewalk frame along the chunk edges
+  if (lx <= EDGE || lz <= EDGE || lz >= CHUNK - EDGE || (!coast && lx >= CHUNK - EDGE)) return 'concrete';
+  if (coast) return x >= SEA_X - 20 ? 'sand' : 'grass';
+  return SURFACE_BY_BIOME[biomeAt((cx + 0.5) * CHUNK, (cz + 0.5) * CHUNK, BASE_SEED)];
+}
 
 /* ---------------- shared palette (toon()/glow() are cached globally) ---------------- */
 const roadM = toon(0x4a4e58);
@@ -805,9 +826,12 @@ function buildChunk(cx: number, cz: number, baseSeed: number): Chunk {
   };
 }
 
-/* ================= HIGHWAY AUTOS ================= */
+/* ================= HIGHWAY TRAFFIC ================= */
 interface Runner {
-  mesh: AutoMesh;
+  mesh: TrafficMesh;
+  top: number;
+  wheelR: number;
+  audio: TrafficAudio;
   axis: 'x' | 'z';
   line: number;
   dir: number;
@@ -815,6 +839,12 @@ interface Runner {
   speed: number;
   alive: boolean;
 }
+
+/** Mixed countryside stream: autos, bikes, buses, lorries, a tractor and the odd sporty run. */
+const RUNNER_IDS: VehicleId[] = [
+  'auto', 'hatchback', 'scooter', 'pickup', 'truck', 'bike', 'bus',
+  'van', 'taxi', 'tractor', 'suv', 'sports', 'auto', 'police',
+];
 
 function laneOffset(axis: 'x' | 'z', dir: number): number {
   // left-hand traffic like the authored city autos
@@ -824,6 +854,8 @@ function laneOffset(axis: 'x' | 'z', dir: number): number {
 /* ================= STREAMING MANAGER ================= */
 export class Outskirts {
   readonly cards: MapCard[] = [];
+  /** Live positions of the highway runners, for the audio mixer. */
+  readonly traffic: TrafficAudio[] = [];
   private chunks = new Map<string, Chunk>();
   private queue: { cx: number; cz: number }[] = [];
   private lastPcx = 1e9;
@@ -850,11 +882,22 @@ export class Outskirts {
     sea.position.set(SEA_X + 7000, -0.12, 0);
     scene.add(sea);
 
-    for (let i = 0; i < 8; i++) {
-      const mesh = buildAutoMesh(31 + i * 7);
+    for (let i = 0; i < RUNNER_IDS.length; i++) {
+      const id = RUNNER_IDS[i];
+      const def = VEHICLE_DEFS[id];
+      const mesh = buildVehicleMesh(id);
       mesh.root.visible = false;
       scene.add(mesh.root);
-      this.runners.push({ mesh, axis: 'x', line: 0, dir: 1, pos: 0, speed: 8, alive: false });
+      const audio: TrafficAudio = {
+        key: `r${i}`,
+        kind: vehicleEngineKind(id) as EngineKind,
+        x: 1e9,
+        z: 1e9,
+        speed: 0,
+        top: def.top,
+      };
+      this.traffic.push(audio);
+      this.runners.push({ mesh, top: def.top, wheelR: def.wheelR ?? 0.3, audio, axis: 'x', line: 0, dir: 1, pos: 0, speed: 8, alive: false });
     }
   }
 
@@ -934,7 +977,7 @@ export class Outskirts {
     if (ci >= 0) this.cards.splice(ci, 1);
   }
 
-  /* ---------- ambient highway autos ---------- */
+  /* ---------- ambient highway traffic ---------- */
   private updateRunners(dt: number, px: number, pz: number): void {
     for (const r of this.runners) {
       if (!r.alive) {
@@ -951,11 +994,17 @@ export class Outskirts {
       }
       r.mesh.root.position.set(wx, 0, wz);
       r.mesh.root.rotation.y = r.axis === 'x' ? (r.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : r.dir > 0 ? 0 : Math.PI;
-      for (const w of r.mesh.wheels) w.rotation.x += (r.speed * dt) / 0.26;
+      for (const w of r.mesh.wheels) w.rotation.x += (r.speed * dt) / r.wheelR;
+      r.audio.x = wx;
+      r.audio.z = wz;
+      r.audio.speed = r.speed;
     }
   }
 
   private respawnRunner(r: Runner, px: number, pz: number): void {
+    r.audio.x = 1e9;
+    r.audio.z = 1e9;
+    r.audio.speed = 0;
     for (let i = 0; i < 14; i++) {
       const axis: 'x' | 'z' = Math.random() < 0.5 ? 'x' : 'z';
       const pAlong = axis === 'x' ? px : pz;
@@ -974,11 +1023,14 @@ export class Outskirts {
       r.line = line;
       r.dir = dir;
       r.pos = pos;
-      r.speed = 7 + Math.random() * 4.5;
+      r.speed = Math.max(6, Math.min(r.top * 0.62, 6.5 + Math.random() * 5));
       r.alive = true;
       r.mesh.root.visible = true;
       r.mesh.root.position.set(wx, 0, wz);
       r.mesh.root.rotation.y = axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI;
+      r.audio.x = wx;
+      r.audio.z = wz;
+      r.audio.speed = r.speed;
       return;
     }
   }

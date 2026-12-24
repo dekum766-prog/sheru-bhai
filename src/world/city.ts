@@ -26,15 +26,15 @@ import {
   makeOggy,
   makePedestrian,
   updateRig,
-  buildAutoMesh,
-  AutoMesh,
   buildBulldozerMesh,
 } from './characters';
 import { POI, HOARDINGS, WORLD } from './layout';
 import { buildOuter } from './districts';
+import { VEHICLE_DEFS, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
+import type { EngineKind, TrafficAudio } from '../engine/audio';
 
 interface AutoTraffic {
-  mesh: AutoMesh;
+  mesh: TrafficMesh;
   axis: 'x' | 'z';
   lane: number;
   dir: number;
@@ -44,6 +44,8 @@ interface AutoTraffic {
   yaw: number;
   min: number;
   max: number;
+  wheelR: number;
+  audio: TrafficAudio;
 }
 
 export type PedState = 'walk' | 'ko';
@@ -71,6 +73,8 @@ const PED_RESPAWN_DELAY = 9;
 export interface City {
   colliders: Collider[];
   peds: Ped[];
+  /** Live positions of the ambient street traffic, for the audio mixer. */
+  traffic: TrafficAudio[];
   bulldozer: { root: THREE.Group; collider: Collider; led: THREE.Mesh };
   staticRigs: Rig[];
   /** Knocks a walking pedestrian down (returns false if they are already down). */
@@ -452,36 +456,55 @@ export function buildCity(scene: THREE.Scene): City {
 
   /* ---------------- AMBIENT TRAFFIC ---------------- */
   const traffic: AutoTraffic[] = [];
-  const trafficDefs: { axis: 'x' | 'z'; lane: number; dir: number; pos: number; speed: number }[] = [
+  const trafficAudio: TrafficAudio[] = [];
+  // a mixed city stream: autos, kaali-peelis, hatchbacks, buses, lorries, bikes, cops and all
+  // (all vehicles sharing a lane share its speed so nobody overtakes through anyone)
+  const trafficDefs: { axis: 'x' | 'z'; lane: number; dir: number; pos: number; speed: number; id: VehicleId }[] = [
     // main roads
-    { axis: 'x', lane: 3.4, dir: 1, pos: -70, speed: 6.5 },
-    { axis: 'x', lane: 3.4, dir: 1, pos: 12, speed: 6.5 },
-    { axis: 'x', lane: -3.4, dir: -1, pos: 60, speed: 6.0 },
-    { axis: 'x', lane: -3.4, dir: -1, pos: -22, speed: 6.0 },
-    { axis: 'x', lane: 3.4, dir: 1, pos: -140, speed: 6.8 },
-    { axis: 'x', lane: -3.4, dir: -1, pos: 150, speed: 6.4 },
-    { axis: 'z', lane: -2.9, dir: 1, pos: -50, speed: 5.5 },
-    { axis: 'z', lane: 2.9, dir: -1, pos: 44, speed: 5.5 },
-    { axis: 'z', lane: -2.9, dir: 1, pos: -170, speed: 5.8 },
-    { axis: 'z', lane: 2.9, dir: -1, pos: 160, speed: 5.8 },
+    { axis: 'x', lane: 3.4, dir: 1, pos: -140, speed: 6.8, id: 'scooter' },
+    { axis: 'x', lane: 3.4, dir: 1, pos: -70, speed: 6.8, id: 'auto' },
+    { axis: 'x', lane: 3.4, dir: 1, pos: 12, speed: 6.8, id: 'hatchback' },
+    { axis: 'x', lane: 3.4, dir: 1, pos: 96, speed: 6.8, id: 'bike' },
+    { axis: 'x', lane: -3.4, dir: -1, pos: 150, speed: 6.2, id: 'van' },
+    { axis: 'x', lane: -3.4, dir: -1, pos: 108, speed: 6.2, id: 'truck' },
+    { axis: 'x', lane: -3.4, dir: -1, pos: 60, speed: 6.2, id: 'taxi' },
+    { axis: 'x', lane: -3.4, dir: -1, pos: -22, speed: 6.2, id: 'auto' },
+    { axis: 'z', lane: -2.9, dir: 1, pos: -170, speed: 5.6, id: 'pickup' },
+    { axis: 'z', lane: -2.9, dir: 1, pos: -50, speed: 5.6, id: 'auto' },
+    { axis: 'z', lane: -2.9, dir: 1, pos: 88, speed: 5.6, id: 'suv' },
+    { axis: 'z', lane: 2.9, dir: -1, pos: 160, speed: 5.6, id: 'auto' },
+    { axis: 'z', lane: 2.9, dir: -1, pos: 44, speed: 5.6, id: 'hatchback' },
+    { axis: 'z', lane: 2.9, dir: -1, pos: -140, speed: 5.6, id: 'sports' },
     // Ghop Ring Road
-    { axis: 'x', lane: 108.6, dir: 1, pos: -120, speed: 7.6 },
-    { axis: 'x', lane: 115.4, dir: -1, pos: 60, speed: 7.6 },
-    { axis: 'x', lane: -115.4, dir: 1, pos: -60, speed: 7.2 },
-    { axis: 'x', lane: -108.6, dir: -1, pos: 120, speed: 7.2 },
-    { axis: 'z', lane: 108.6, dir: 1, pos: -140, speed: 7.2 },
-    { axis: 'z', lane: 115.4, dir: -1, pos: 30, speed: 7.2 },
-    { axis: 'z', lane: -115.4, dir: 1, pos: 90, speed: 7.2 },
-    { axis: 'z', lane: -108.6, dir: -1, pos: -40, speed: 7.2 },
+    { axis: 'x', lane: 108.6, dir: 1, pos: -120, speed: 7.8, id: 'bus' },
+    { axis: 'x', lane: 108.6, dir: 1, pos: 80, speed: 7.8, id: 'sports' },
+    { axis: 'x', lane: 115.4, dir: -1, pos: 60, speed: 7.3, id: 'taxi' },
+    { axis: 'x', lane: 115.4, dir: -1, pos: -150, speed: 7.3, id: 'van' },
+    { axis: 'x', lane: -115.4, dir: 1, pos: -60, speed: 7.1, id: 'auto' },
+    { axis: 'x', lane: -115.4, dir: 1, pos: 40, speed: 7.1, id: 'hatchback' },
+    { axis: 'x', lane: -108.6, dir: -1, pos: 120, speed: 7.3, id: 'suv' },
+    { axis: 'x', lane: -108.6, dir: -1, pos: -150, speed: 7.3, id: 'bike' },
+    { axis: 'z', lane: 108.6, dir: 1, pos: -140, speed: 7.4, id: 'auto' },
+    { axis: 'z', lane: 108.6, dir: 1, pos: 120, speed: 7.4, id: 'police' },
+    { axis: 'z', lane: 115.4, dir: -1, pos: 30, speed: 7.0, id: 'pickup' },
+    { axis: 'z', lane: 115.4, dir: -1, pos: -120, speed: 7.0, id: 'ambulance' },
+    { axis: 'z', lane: -115.4, dir: 1, pos: 90, speed: 7.1, id: 'muscle' },
+    { axis: 'z', lane: -115.4, dir: 1, pos: -160, speed: 7.1, id: 'bus' },
+    { axis: 'z', lane: -108.6, dir: -1, pos: -40, speed: 7.35, id: 'hatchback' },
+    { axis: 'z', lane: -108.6, dir: -1, pos: 170, speed: 7.35, id: 'scooter' },
   ];
   trafficDefs.forEach((d, i) => {
-    const mesh = buildAutoMesh(i + 1);
+    const def = VEHICLE_DEFS[d.id];
+    const mesh = buildVehicleMesh(d.id);
     const yaw = d.axis === 'x' ? (d.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : d.dir > 0 ? 0 : Math.PI;
     const onRing = Math.abs(d.lane) > 100;
     const min = d.axis === 'x' ? (onRing ? -236 : -190) : onRing ? -236 : -232;
     const max = d.axis === 'x' ? (onRing ? 188 : 190) : onRing ? 236 : 232;
+    const kind = vehicleEngineKind(d.id) as EngineKind;
+    const audio: TrafficAudio = { key: `c${i}`, kind, x: 0, z: 0, speed: d.speed, top: def.top };
     scene.add(mesh.root);
-    traffic.push({ mesh, axis: d.axis, lane: d.lane, dir: d.dir, pos: d.pos, speed: d.speed, baseSpeed: d.speed, yaw, min, max });
+    traffic.push({ mesh, axis: d.axis, lane: d.lane, dir: d.dir, pos: d.pos, speed: d.speed, baseSpeed: d.speed, yaw, min, max, wheelR: def.wheelR ?? 0.3, audio });
+    trafficAudio.push(audio);
   });
 
   /* ---------------- AMBIENT PEDESTRIANS ---------------- */
@@ -643,7 +666,10 @@ export function buildCity(scene: THREE.Scene): City {
       const nz = t.axis === 'x' ? t.lane : t.pos;
       t.mesh.root.position.set(nx, 0, nz);
       t.mesh.root.rotation.y = t.yaw;
-      for (const w of t.mesh.wheels) w.rotation.x += (t.speed * dt) / 0.26;
+      for (const w of t.mesh.wheels) w.rotation.x += (t.speed * dt) / t.wheelR;
+      t.audio.x = nx;
+      t.audio.z = nz;
+      t.audio.speed = t.speed;
     }
     // pedestrians
     for (const p of peds) {
@@ -700,5 +726,5 @@ export function buildCity(scene: THREE.Scene): City {
     outer.update(dt, time);
   };
 
-  return { colliders, peds, bulldozer, staticRigs, hitPed, update };
+  return { colliders, peds, traffic: trafficAudio, bulldozer, staticRigs, hitPed, update };
 }

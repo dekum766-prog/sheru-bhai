@@ -312,6 +312,15 @@ export class Game {
     const hitPhase = p.update(dt, this.time, active);
     this.weapons.update(dt, p.inVehicle);
 
+    // ambient soundscape: gusting wind bed + the nearest traffic engines (spatialized)
+    const flying = p.inVehicle && !!p.riding && p.riding.def.kind === 'heli';
+    const windAmt =
+      (this.state === 'playing' ? 0.22 : 0.12) +
+      p.envSpeed * (p.inVehicle ? 0.55 : 0.4) +
+      (flying ? Math.min(0.55, (p.y / 46) * 0.6) : 0);
+    this.audio.updateWind(this.time, windAmt);
+    this.audio.updateTraffic([this.city.traffic, this.outskirts.traffic], p.x, p.z, p.camYaw);
+
     // goons
     if (this.invulnT > 0) this.invulnT -= dt;
     for (const g of this.allGoons()) {
@@ -539,8 +548,6 @@ export class Game {
             text: `${v.def.name} chalao`,
             action: () => {
               if (p.tryMount(v)) {
-                this.audio.engineStart();
-                if (!v.def.silent) this.audio.engineSet(0, 0);
                 this.hud.toast(`🏁 ${v.def.name} — ${v.def.tag}`, 1.8);
               }
             },
