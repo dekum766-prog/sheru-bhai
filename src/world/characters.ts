@@ -523,6 +523,106 @@ export function makeGoon(): Rig {
   return rig;
 }
 
+/* ---- seated traffic riders (one vertex-coloured mesh per driver) ---- */
+interface PaintSpec {
+  g: THREE.BufferGeometry;
+  c: number;
+  p?: [number, number, number];
+  r?: [number, number, number];
+  s?: number | [number, number, number];
+}
+
+let riderMat: THREE.MeshToonMaterial | null = null;
+
+function paintedMesh(specs: PaintSpec[]): THREE.Mesh {
+  const geos: THREE.BufferGeometry[] = [];
+  const tmp = new THREE.Color();
+  for (const sp of specs) {
+    const g = sp.g.clone();
+    const pos = sp.p ?? [0, 0, 0];
+    const sc = sp.s ?? 1;
+    const scale = typeof sc === 'number' ? new THREE.Vector3(sc, sc, sc) : new THREE.Vector3(sc[0], sc[1], sc[2]);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(sp.r ?? [0, 0, 0])));
+    g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(pos[0], pos[1], pos[2]), quat, scale));
+    tmp.set(sp.c);
+    const n = g.attributes.position.count;
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      arr[i * 3] = tmp.r;
+      arr[i * 3 + 1] = tmp.g;
+      arr[i * 3 + 2] = tmp.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    geos.push(g);
+  }
+  if (!riderMat) {
+    if (!GRAD) GRAD = makeGradientMap();
+    riderMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: GRAD });
+  }
+  const merged = mergeGeometries(geos, false);
+  const mesh = new THREE.Mesh(merged ?? geos[0], riderMat);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+const CAP_COLORS = [0xc9302c, 0x2f6fb4, 0x2f9e5b, 0xf2c21a, 0x33363c];
+
+/**
+ * Seated driver/rider for ambient autos, bikes, scooters, tractors. Faces +Z with the
+ * rig root at the origin, so it slots straight into a vehicle's `seat` position/scale.
+ */
+export function makeRiderMesh(seed: number): THREE.Mesh {
+  const R = rng(seed * 97 + 5);
+  const skin = SKINS[Math.floor(R() * SKINS.length)];
+  const shirt = SHIRTS[Math.floor(R() * SHIRTS.length)];
+  const pants = PANTS[Math.floor(R() * PANTS.length)];
+  const dark = 0x23262b;
+  const roll = R();
+  const kind: 'turban' | 'cap' | 'hair' = roll < 0.34 ? 'turban' : roll < 0.56 ? 'cap' : 'hair';
+  const gear = kind === 'turban' ? TURBANS[Math.floor(R() * TURBANS.length)] : kind === 'cap' ? CAP_COLORS[Math.floor(R() * CAP_COLORS.length)] : HAIRS[Math.floor(R() * HAIRS.length)];
+
+  const specs: PaintSpec[] = [
+    // pelvis on the seat + torso leaning into the ride
+    { g: box(0.36, 0.2, 0.34), c: pants, p: [0, 0.96, 0] },
+    { g: cap(0.24, 0.4), c: shirt, p: [0, 1.27, 0.05], s: [1, 1, 0.86], r: [0.11, 0, 0] },
+    { g: sphere(0.15, 10, 8), c: shirt, p: [-0.29, 1.52, 0.1] },
+    { g: sphere(0.15, 10, 8), c: shirt, p: [0.29, 1.52, 0.1] },
+  ];
+  for (const sx of [-1, 1]) {
+    // thighs forward, shins down into the footwell, shoes on the pegs
+    specs.push(
+      { g: cap(0.105, 0.28), c: pants, p: [sx * 0.15, 0.95, 0.23], r: [Math.PI / 2, 0, 0] },
+      { g: cap(0.09, 0.28), c: pants, p: [sx * 0.15, 0.68, 0.5], r: [-0.3, 0, 0] },
+      { g: box(0.17, 0.1, 0.3), c: dark, p: [sx * 0.15, 0.43, 0.62] },
+      // arms reaching for the handlebars + fists
+      { g: cap(0.078, 0.22), c: shirt, p: [sx * 0.32, 1.39, 0.24], r: [-0.92, 0, -sx * 0.1] },
+      { g: cap(0.07, 0.26), c: shirt, p: [sx * 0.25, 1.2, 0.57], r: [-1.32, 0, -sx * 0.16] },
+      { g: sphere(0.085, 8, 6), c: skin, p: [sx * 0.2, 1.11, 0.82] }
+    );
+  }
+  // neck + head
+  specs.push(
+    { g: cyl(0.075, 0.085, 0.14, 8), c: skin, p: [0, 1.68, 0.1] },
+    { g: sphere(0.2, 10, 8), c: skin, p: [0, 1.82, 0.14] },
+    { g: sphere(0.028, 6, 5), c: dark, p: [-0.075, 1.86, 0.325] },
+    { g: sphere(0.028, 6, 5), c: dark, p: [0.075, 1.86, 0.325] }
+  );
+  if (kind === 'turban') {
+    specs.push(
+      { g: sphere(0.225, 10, 8), c: gear, p: [0, 1.95, 0.12], s: [1.05, 0.72, 1.05] },
+      { g: cone(0.08, 0.14, 5), c: gear, p: [0, 2.11, 0.15] }
+    );
+  } else if (kind === 'cap') {
+    specs.push(
+      { g: sphere(0.215, 10, 8), c: gear, p: [0, 1.93, 0.13], s: [1.04, 0.62, 1.04] },
+      { g: box(0.25, 0.035, 0.16), c: gear, p: [0, 1.87, 0.33], r: [0.12, 0, 0] }
+    );
+  } else {
+    specs.push({ g: sphere(0.21, 10, 8), c: gear, p: [0, 1.9, 0.1], s: [1.02, 0.72, 1.02] });
+  }
+  return paintedMesh(specs);
+}
+
 /* ================= RIG ANIMATION ================= */
 export function updateRig(rig: Rig, dt: number, moveAmt: number, time: number, sprint = 0): void {
   const sp = Math.min(1, Math.max(0, sprint));

@@ -3,7 +3,7 @@ import { Collider } from '../engine/collide';
 import { rng } from '../engine/textures';
 import { toon, glow, buildPart, sphere, box, cyl, cone, MeshSpec } from './characters';
 import { WORLD } from './layout';
-import { VEHICLE_DEFS, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
+import { VEHICLE_DEFS, addRider, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
 import type { EngineKind, FootSurface, TrafficAudio } from '../engine/audio';
 
 export interface MapCard {
@@ -886,6 +886,7 @@ export class Outskirts {
       const id = RUNNER_IDS[i];
       const def = VEHICLE_DEFS[id];
       const mesh = buildVehicleMesh(id);
+      addRider(mesh, id, i + 31);
       mesh.root.visible = false;
       scene.add(mesh.root);
       const audio: TrafficAudio = {

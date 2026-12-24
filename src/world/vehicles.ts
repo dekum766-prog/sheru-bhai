@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBikeMesh, buildPart, box, cyl, glow, sphere, toon, torus } from './characters';
+import { buildBikeMesh, buildPart, box, cyl, glow, makeRiderMesh, sphere, toon, torus } from './characters';
 import { POI } from './layout';
 import { Collider } from '../engine/collide';
 import type { EngineKind } from '../engine/audio';
@@ -253,12 +253,12 @@ function buildAuto(): VehicleMesh {
       { g: box(0.5, 0.3, 0.5), m: yellow, p: [0, 0.72, 0.55] },
       { g: box(1.14, 0.14, 0.62), m: seat, p: [0, 0.78, -0.2] },
       { g: box(1.14, 0.46, 0.12), m: seat, p: [0, 1.04, -0.56] },
-      { g: box(1.34, 0.1, 2.15), m: yellow, p: [0, 1.76, -0.08] },
+      { g: box(1.34, 0.1, 1.0), m: yellow, p: [0, 1.76, 0.51] },
       { g: box(1.38, 0.08, 0.16), m: dark, p: [0, 1.7, 0.94] },
       { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [-0.6, 1.28, 0.86] },
       { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [0.6, 1.28, 0.86] },
-      { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [-0.6, 1.28, -0.98] },
-      { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [0.6, 1.28, -0.98] },
+      { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [-0.6, 1.28, 0.08] },
+      { g: cyl(0.04, 0.04, 0.86, 6), m: dark, p: [0.6, 1.28, 0.08] },
       { g: box(1.16, 0.6, 0.04), m: glass, p: [0, 1.3, 0.9], r: [-0.14, 0, 0] },
       { g: box(0.06, 0.3, 1.3), m: green, p: [-0.63, 0.84, -0.25] },
       { g: box(0.06, 0.3, 1.3), m: green, p: [0.63, 0.84, -0.25] },
@@ -1086,6 +1086,17 @@ export function buildVehicleMesh(id: VehicleId): VehicleMesh {
 
 /* ================= ROSTER ================= */
 
+/** Seats a visible driver on open vehicles (auto, bike, scooter, tractor…) for ambient traffic. */
+export function addRider(mesh: VehicleMesh, id: VehicleId, seed = 1): void {
+  const def = VEHICLE_DEFS[id];
+  if (def.rider !== 'sit') return;
+  const rider = makeRiderMesh(seed);
+  const s = def.seat ?? [0, 0.16, -0.32];
+  rider.position.set(s[0], s[1], s[2]);
+  rider.scale.setScalar(def.seatScale ?? 0.85);
+  mesh.root.add(rider);
+}
+
 const def = (d: VehicleDef): VehicleDef => d;
 
 export const VEHICLE_DEFS: Record<VehicleId, VehicleDef> = {
@@ -1111,7 +1122,7 @@ export const VEHICLE_DEFS: Record<VehicleId, VehicleDef> = {
     id: 'auto', name: 'Ghop Auto', tag: 'AUTO', kind: 'car',
     top: 11.5, accel: 6.5, rev: 3.5, turn: 2.7, lean: 0.18,
     w: 1.5, l: 2.4, camDist: 10.2, wheelR: 0.26,
-    rider: 'sit', seat: [0, 0.05, -0.16], seatScale: 0.64, blob: [0.72, 1.25],
+    rider: 'sit', seat: [0, 0.28, -0.16], seatScale: 0.56, blob: [0.72, 1.25],
   }),
   hatchback: def({
     id: 'hatchback', name: 'Chhota Khanjar', tag: 'HATCHBACK', kind: 'car',

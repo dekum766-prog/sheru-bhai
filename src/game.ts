@@ -360,10 +360,9 @@ export class Game {
     const hitPhase = p.update(dt, this.time, active);
     this.weapons.update(dt, p.inVehicle);
 
-    // ambient soundscape: gusting wind bed + the nearest traffic engines (spatialized)
+    // ambient soundscape: a soft breeze only while moving fast + the nearest traffic engines (spatialized)
     const flying = p.inVehicle && !!p.riding && p.riding.def.kind === 'heli';
     const windAmt =
-      (this.state === 'playing' ? 0.22 : 0.12) +
       p.envSpeed * (p.inVehicle ? 0.55 : 0.4) +
       (flying ? Math.min(0.55, (p.y / 46) * 0.6) : 0);
     this.audio.updateWind(this.time, windAmt);

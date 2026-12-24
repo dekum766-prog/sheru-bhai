@@ -30,7 +30,7 @@ import {
 } from './characters';
 import { POI, HOARDINGS, WORLD } from './layout';
 import { buildOuter } from './districts';
-import { VEHICLE_DEFS, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
+import { VEHICLE_DEFS, addRider, buildVehicleMesh, vehicleEngineKind, VehicleId, TrafficMesh } from './vehicles';
 import type { EngineKind, TrafficAudio } from '../engine/audio';
 
 interface AutoTraffic {
@@ -496,6 +496,7 @@ export function buildCity(scene: THREE.Scene): City {
   trafficDefs.forEach((d, i) => {
     const def = VEHICLE_DEFS[d.id];
     const mesh = buildVehicleMesh(d.id);
+    addRider(mesh, d.id, i + 7);
     const yaw = d.axis === 'x' ? (d.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : d.dir > 0 ? 0 : Math.PI;
     const onRing = Math.abs(d.lane) > 100;
     const min = d.axis === 'x' ? (onRing ? -236 : -190) : onRing ? -236 : -232;

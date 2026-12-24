@@ -66,6 +66,8 @@ const N: Record<string, number> = {
 interface EngineProfile {
   wave: OscillatorType;
   wave2: OscillatorType;
+  /** level of osc2 relative to osc1 (low = soft growl, no buzz) */
+  mix2: number;
   /** Hz at idle */
   base: number;
   /** Hz added at top speed */
@@ -90,32 +92,46 @@ interface EngineProfile {
   nzQ: number;
 }
 
+/**
+ * Voices are tuned warm rather than harsh: round triangle/sine cores, a low-pass
+ * that stays smooth, shallow tremolo and only a whisper of noise. Square-wave
+ * buzzers and deep low-frequency pulsing read as a constant "brrrrr" drone, so
+ * sawtooth is kept only as a low-level growl on the sporty engines.
+ */
 const ENGINE_PROFILES: Record<EngineKind, EngineProfile> = {
-  bike: { wave: 'sawtooth', wave2: 'square', base: 60, range: 128, sub: 0.5, lp: 520, lpRange: 1000, vol: 0.075, volRange: 0.135, trem: 0.38, tremHz: 9, tremRange: 14, nz: 0.035, nzLp: 950, nzQ: 0.7 },
-  scooter: { wave: 'sawtooth', wave2: 'square', base: 96, range: 170, sub: 0.5, lp: 900, lpRange: 1500, vol: 0.05, volRange: 0.1, trem: 0.12, tremHz: 31, tremRange: 42, nz: 0.025, nzLp: 2600, nzQ: 0.9 },
-  auto: { wave: 'square', wave2: 'sawtooth', base: 42, range: 60, sub: 0.5, lp: 540, lpRange: 460, vol: 0.065, volRange: 0.11, trem: 0.58, tremHz: 8.5, tremRange: 8, nz: 0.04, nzLp: 720, nzQ: 0.8 },
-  car: { wave: 'sawtooth', wave2: 'triangle', base: 62, range: 118, sub: 0.5, lp: 480, lpRange: 820, vol: 0.05, volRange: 0.095, trem: 0.07, tremHz: 22, tremRange: 28, nz: 0.018, nzLp: 1250, nzQ: 0.6 },
-  van: { wave: 'square', wave2: 'sawtooth', base: 45, range: 74, sub: 0.5, lp: 350, lpRange: 500, vol: 0.06, volRange: 0.095, trem: 0.2, tremHz: 13, tremRange: 12, nz: 0.05, nzLp: 600, nzQ: 0.7 },
-  muscle: { wave: 'sawtooth', wave2: 'square', base: 44, range: 126, sub: 0.5, lp: 420, lpRange: 1150, vol: 0.075, volRange: 0.155, trem: 0.34, tremHz: 10, tremRange: 24, nz: 0.035, nzLp: 500, nzQ: 0.6 },
-  sport: { wave: 'sawtooth', wave2: 'square', base: 68, range: 200, sub: 0.5, lp: 620, lpRange: 1650, vol: 0.065, volRange: 0.15, trem: 0.06, tremHz: 30, tremRange: 45, nz: 0.025, nzLp: 1500, nzQ: 0.6 },
-  super: { wave: 'sawtooth', wave2: 'sawtooth', base: 80, range: 238, sub: 0.5, lp: 780, lpRange: 1950, vol: 0.065, volRange: 0.17, trem: 0.05, tremHz: 40, tremRange: 55, nz: 0.03, nzLp: 1850, nzQ: 0.6 },
-  truck: { wave: 'square', wave2: 'sawtooth', base: 33, range: 54, sub: 0.5, lp: 260, lpRange: 380, vol: 0.085, volRange: 0.11, trem: 0.24, tremHz: 11, tremRange: 10, nz: 0.065, nzLp: 420, nzQ: 0.7 },
-  tractor: { wave: 'square', wave2: 'triangle', base: 25, range: 40, sub: 0.5, lp: 310, lpRange: 270, vol: 0.08, volRange: 0.09, trem: 0.72, tremHz: 5.5, tremRange: 5, nz: 0.035, nzLp: 320, nzQ: 0.7 },
-  cart: { wave: 'triangle', wave2: 'sine', base: 175, range: 210, sub: 2, lp: 1300, lpRange: 900, vol: 0.03, volRange: 0.055, trem: 0.05, tremHz: 55, tremRange: 35, nz: 0, nzLp: 1000, nzQ: 1 },
-  heli: { wave: 'square', wave2: 'sawtooth', base: 56, range: 26, sub: 0.5, lp: 250, lpRange: 220, vol: 0.105, volRange: 0.1, trem: 0.86, tremHz: 13, tremRange: 9, nz: 0.13, nzLp: 260, nzQ: 0.5 },
+  // single-cylinder thump: round triangle core with a light sine sub
+  bike: { wave: 'triangle', wave2: 'sine', mix2: 0.7, base: 66, range: 122, sub: 0.5, lp: 760, lpRange: 1300, vol: 0.05, volRange: 0.07, trem: 0.22, tremHz: 12, tremRange: 16, nz: 0.012, nzLp: 1500, nzQ: 0.7 },
+  // zippy scooter whine: bright triangle + octave sine
+  scooter: { wave: 'triangle', wave2: 'sine', mix2: 0.6, base: 104, range: 180, sub: 2, lp: 1250, lpRange: 1600, vol: 0.035, volRange: 0.055, trem: 0.05, tremHz: 38, tremRange: 46, nz: 0.01, nzLp: 3200, nzQ: 0.9 },
+  // auto rickshaw: small putt-putt, gentle chug
+  auto: { wave: 'triangle', wave2: 'triangle', mix2: 0.55, base: 52, range: 68, sub: 0.5, lp: 640, lpRange: 560, vol: 0.048, volRange: 0.06, trem: 0.26, tremHz: 8, tremRange: 8, nz: 0.012, nzLp: 950, nzQ: 0.8 },
+  // everyday hatchback/taxi
+  car: { wave: 'triangle', wave2: 'sine', mix2: 0.75, base: 68, range: 114, sub: 0.5, lp: 600, lpRange: 1000, vol: 0.042, volRange: 0.065, trem: 0.04, tremHz: 26, tremRange: 28, nz: 0.008, nzLp: 1600, nzQ: 0.6 },
+  van: { wave: 'triangle', wave2: 'sine', mix2: 0.75, base: 52, range: 78, sub: 0.5, lp: 480, lpRange: 640, vol: 0.044, volRange: 0.06, trem: 0.1, tremHz: 13, tremRange: 12, nz: 0.014, nzLp: 850, nzQ: 0.7 },
+  // V8 burble: low triangle with a touch of saw growl
+  muscle: { wave: 'triangle', wave2: 'sawtooth', mix2: 0.24, base: 50, range: 124, sub: 0.5, lp: 540, lpRange: 1250, vol: 0.052, volRange: 0.1, trem: 0.16, tremHz: 12, tremRange: 24, nz: 0.012, nzLp: 750, nzQ: 0.6 },
+  sport: { wave: 'triangle', wave2: 'sawtooth', mix2: 0.2, base: 76, range: 186, sub: 0.5, lp: 820, lpRange: 1750, vol: 0.045, volRange: 0.095, trem: 0.03, tremHz: 34, tremRange: 45, nz: 0.008, nzLp: 2000, nzQ: 0.6 },
+  // high-pitched supercar wail
+  super: { wave: 'triangle', wave2: 'sawtooth', mix2: 0.24, base: 90, range: 228, sub: 0.5, lp: 950, lpRange: 2050, vol: 0.045, volRange: 0.105, trem: 0.03, tremHz: 44, tremRange: 55, nz: 0.01, nzLp: 2400, nzQ: 0.6 },
+  truck: { wave: 'triangle', wave2: 'sawtooth', mix2: 0.16, base: 42, range: 56, sub: 0.5, lp: 440, lpRange: 500, vol: 0.05, volRange: 0.065, trem: 0.12, tremHz: 10, tremRange: 9, nz: 0.018, nzLp: 650, nzQ: 0.7 },
+  tractor: { wave: 'triangle', wave2: 'triangle', mix2: 0.5, base: 34, range: 42, sub: 0.5, lp: 430, lpRange: 340, vol: 0.05, volRange: 0.055, trem: 0.3, tremHz: 6, tremRange: 5, nz: 0.01, nzLp: 520, nzQ: 0.7 },
+  cart: { wave: 'triangle', wave2: 'sine', mix2: 0.6, base: 175, range: 210, sub: 2, lp: 1300, lpRange: 900, vol: 0.026, volRange: 0.045, trem: 0.03, tremHz: 55, tremRange: 35, nz: 0, nzLp: 1000, nzQ: 1 },
+  // rotor chop, softened
+  heli: { wave: 'triangle', wave2: 'sine', mix2: 0.6, base: 60, range: 24, sub: 0.5, lp: 380, lpRange: 300, vol: 0.06, volRange: 0.055, trem: 0.5, tremHz: 12, tremRange: 8, nz: 0.05, nzLp: 460, nzQ: 0.5 },
 };
 
 /** How far ambient traffic engines carry, in metres. */
-const TRAFFIC_RANGE = 80;
+const TRAFFIC_RANGE = 60;
 /** Loudness trim for the ambient traffic mix. */
-const TRAFFIC_MIX = 0.95;
+const TRAFFIC_MIX = 0.5;
 /** Most ambient engines mixed at once (nearest first). */
-const MAX_TRAFFIC_VOICES = 10;
+const MAX_TRAFFIC_VOICES = 6;
 
 interface Voice {
   kind: EngineKind;
   o1: OscillatorNode;
   o2: OscillatorNode;
+  o2g: GainNode;
   lp: BiquadFilterNode;
   trem: GainNode;
   out: GainNode;
@@ -136,7 +152,14 @@ export class GameAudio {
   private engine: Voice | null = null;
   private engOn = false;
   private trafficVoices = new Map<string, Voice>();
-  private wind: { src: AudioBufferSourceNode; lp: BiquadFilterNode; g: GainNode; bp: BiquadFilterNode; g2: GainNode } | null = null;
+  private wind: {
+    src: AudioBufferSourceNode;
+    hp: BiquadFilterNode;
+    lp: BiquadFilterNode;
+    g: GainNode;
+    bp: BiquadFilterNode;
+    g2: GainNode;
+  } | null = null;
 
   ensure(): void {
     if (!this.ctx) {
@@ -326,10 +349,12 @@ export class GameAudio {
     const o2 = ctx.createOscillator();
     o2.type = p.wave2;
     o2.frequency.value = p.base * p.sub;
+    const o2g = ctx.createGain();
+    o2g.gain.value = p.mix2;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = p.lp;
-    lp.Q.value = 0.7;
+    lp.Q.value = 0.6;
     const trem = ctx.createGain();
     trem.gain.value = 1 - p.trem * 0.5;
     const out = ctx.createGain();
@@ -342,7 +367,8 @@ export class GameAudio {
     lfo.connect(lfoGain);
     lfoGain.connect(trem.gain);
     o1.connect(lp);
-    o2.connect(lp);
+    o2.connect(o2g);
+    o2g.connect(lp);
     lp.connect(trem);
     trem.connect(out);
     let pan: StereoPannerNode | null = null;
@@ -374,7 +400,7 @@ export class GameAudio {
     o2.start();
     lfo.start();
     if (nz) nz.start();
-    return { kind, o1, o2, lp, trem, out, pan, lfo, lfoGain, nz, nzF, nzG };
+    return { kind, o1, o2, o2g, lp, trem, out, pan, lfo, lfoGain, nz, nzF, nzG };
   }
 
   private disposeVoice(v: Voice | null): void {
@@ -392,6 +418,7 @@ export class GameAudio {
     if (v.nz) stop(v.nz);
     try {
       v.lp.disconnect();
+      v.o2g.disconnect();
       v.trem.disconnect();
       v.out.disconnect();
       v.lfoGain.disconnect();
@@ -505,32 +532,40 @@ export class GameAudio {
   private ensureWind(): void {
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.loopBuf || this.wind) return;
+    // Airy, not rumbly: a high-pass strips the low "brrr" band out of the noise
+    // and the low-pass keeps only a soft breeze; the band-pass is a faint hiss
+    // that only wakes up at sprint / fast-drive / heli speeds.
     const src = ctx.createBufferSource();
     src.buffer = this.loopBuf;
     src.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 320;
+    hp.Q.value = 0.5;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 420;
-    lp.Q.value = 0.4;
+    lp.frequency.value = 1100;
+    lp.Q.value = 0.5;
     const g = ctx.createGain();
     g.gain.value = 0;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 720;
-    bp.Q.value = 0.9;
+    bp.frequency.value = 950;
+    bp.Q.value = 1.1;
     const g2 = ctx.createGain();
     g2.gain.value = 0;
-    src.connect(lp);
+    src.connect(hp);
+    hp.connect(lp);
     lp.connect(g);
     g.connect(this.master);
-    src.connect(bp);
+    hp.connect(bp);
     bp.connect(g2);
     g2.connect(this.master);
     src.start(0, 1.1);
-    this.wind = { src, lp, g, bp, g2 };
+    this.wind = { src, hp, lp, g, bp, g2 };
   }
 
-  /** Continuous wind bed: amount ~0.2 = calm air, 0.6 = brisk, 1 = sprint / fast drive, 1.5 = heli high up. */
+  /** Soft breeze bed: silent at rest; amount ~0.4 = sprint, 0.6 = fast drive, 1+ = heli up high. */
   updateWind(time: number, amount: number): void {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -539,11 +574,11 @@ export class GameAudio {
     if (!w) return;
     const a = Math.max(0, Math.min(2, amount));
     const t = ctx.currentTime;
-    const gust = 0.72 + 0.2 * Math.sin(time * 0.37) + 0.14 * Math.sin(time * 0.83 + 1.7) + 0.08 * Math.sin(time * 1.7 + 0.6);
-    w.g.gain.setTargetAtTime((0.035 + 0.085 * a) * gust, t, 0.25);
-    w.lp.frequency.setTargetAtTime(300 + 620 * Math.min(1.2, a) + 140 * Math.sin(time * 0.31), t, 0.3);
-    w.bp.frequency.setTargetAtTime(620 + 520 * a, t, 0.3);
-    w.g2.gain.setTargetAtTime(Math.max(0, a - 0.5) * 0.055 * gust, t, 0.25);
+    const gust = 0.74 + 0.18 * Math.sin(time * 0.37) + 0.12 * Math.sin(time * 0.83 + 1.7) + 0.06 * Math.sin(time * 1.7 + 0.6);
+    w.g.gain.setTargetAtTime((0.05 * a + 0.02 * a * a) * gust, t, 0.3);
+    w.lp.frequency.setTargetAtTime(900 + 900 * Math.min(1.2, a) + 150 * Math.sin(time * 0.31), t, 0.3);
+    w.bp.frequency.setTargetAtTime(950 + 600 * a, t, 0.3);
+    w.g2.gain.setTargetAtTime(Math.max(0, a - 0.6) * 0.035 * gust, t, 0.3);
   }
 
   /* ================= FOOTSTEPS ================= */
