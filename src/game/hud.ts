@@ -44,6 +44,27 @@ export interface TaxiDest {
   here: boolean;
 }
 
+/** One mission row in the Ghop Gigs panel (side mission or generated gig). */
+export interface GigRow {
+  kind: 'side' | 'gig';
+  emoji: string;
+  title: string;
+  giver: string;
+  blurb: string;
+  reward: number;
+}
+
+/** Data shown in the Ghop Gigs panel. */
+export interface GigsView {
+  money: number;
+  sideDone: number;
+  sideTotal: number;
+  side: GigRow | null;
+  gig: GigRow;
+  gigLevel: number;
+  active: { title: string; obj: string; gig: boolean } | null;
+}
+
 const MAP_S = 1.15; // px per metre on the static map
 const MAP_HALF = 240; // static minimap covers the whole expanded city (±240 m)
 const MAP_SIZE = Math.round(MAP_HALF * 2 * MAP_S); // 552
@@ -74,6 +95,21 @@ const AVATAR_COLORS: Record<string, string> = {
   'Port Customer': '#0b3f66',
   'Radio': '#b3261e',
   'Bulldozer': '#c79a0a',
+  'Doanld Duck': '#1f5fa8',
+  'Elon Rusk': '#8a2f2a',
+  'Mota Bhai': '#0e7f78',
+  'Yogi Zi': '#b56a12',
+  'Ghotam Adani': '#0f5a8a',
+  'Jensen Bhau': '#3f7a12',
+  'Mark Suckercuck': '#2a4d8f',
+  'Bhot Mota Bhai': '#a3457a',
+  'Auto Chacha': '#7a5a1a',
+  'Ghop FM 91.1': '#a8241c',
+  'Ghop Courier Co.': '#7a4a1c',
+  'Ghop Gig Board': '#5b3fa0',
+  'Ghop Race Club': '#a83a1c',
+  'Ghop Times': '#3a4a5a',
+  'Ghop Cricket Stadium': '#2f7a3a',
 };
 
 function avatarFor(name: string): string {
@@ -170,6 +206,34 @@ export class Hud {
   taxiOpen = false;
   private taxiOpenedAt = 0;
 
+  // Ghop Gigs (side missions + auto-generated gigs)
+  private gigsEl = el('gigs');
+  private gigsListEl = el('gigs-list');
+  private gigsMoneyEl = el('gigs-money');
+  private gigsLevelEl = el('gigs-level');
+  private gigsCloseBtn = el<HTMLButtonElement>('gigs-close');
+  private gigsChipEl = el<HTMLButtonElement>('gigs-chip');
+  /** Called when the HUD gigs chip asks to open the panel. */
+  onGigsOpen: (() => void) | null = null;
+  /** Called when the player starts a side mission or the current generated gig. */
+  onGigsStart: ((kind: 'side' | 'gig') => void) | null = null;
+  /** Called when the player asks for a fresh generated gig. */
+  onGigsReroll: (() => void) | null = null;
+  /** Called when the player abandons the active side quest / gig. */
+  onGigsAbandon: (() => void) | null = null;
+  /** Called when the panel close button / backdrop is clicked. */
+  onGigsClose: (() => void) | null = null;
+  gigsOpen = false;
+  private gigsOpenedAt = 0;
+
+  // side quest / gig objective strip inside the mission bar
+  private sideBarEl = el('side-bar');
+  private sideTitleEl = el('side-title');
+  private sideObjEl = el('side-obj');
+  private lastSideTitle = '';
+  private lastSideObj = '';
+  private sideShown = false;
+
   private lastMoney = -1;
   private lastPrompt: string | null = null;
   private lastTimerVal = '';
@@ -214,6 +278,18 @@ export class Hud {
     this.taxiBtnEl.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.onTaxiOpen?.();
+    });
+
+    // gigs panel
+    this.gigsCloseBtn.addEventListener('click', () => this.onGigsClose?.());
+    this.gigsEl.addEventListener('pointerdown', (e) => {
+      if (e.target === this.gigsEl) this.onGigsClose?.();
+    });
+    // stop the event so the minimap-wrap "open map" listener underneath doesn't fire
+    this.gigsChipEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onGigsOpen?.();
     });
 
     // dialogue controls
@@ -846,6 +922,133 @@ export class Hud {
       if (!d.here) row.addEventListener('click', () => { if (performance.now() - this.taxiOpenedAt > 350) this.onTaxiPick?.(d.id); });
       this.taxiListEl.appendChild(row);
     }
+  }
+
+  /* ---------------- side quest strip ---------------- */
+  /** Shows (or hides, with title = null) the side mission / gig objective under the main mission. */
+  setSideQuest(title: string | null, obj: string): void {
+    if (!title) {
+      if (this.sideShown) {
+        this.sideShown = false;
+        this.sideBarEl.classList.add('ui-hidden');
+      }
+      return;
+    }
+    if (!this.sideShown) {
+      this.sideShown = true;
+      this.sideBarEl.classList.remove('ui-hidden');
+    }
+    if (title !== this.lastSideTitle) {
+      this.lastSideTitle = title;
+      this.sideTitleEl.textContent = title;
+    }
+    if (obj !== this.lastSideObj) {
+      this.lastSideObj = obj;
+      this.sideObjEl.textContent = obj;
+    }
+  }
+
+  /* ---------------- Ghop Gigs panel ---------------- */
+  showGigs(open: boolean): void {
+    this.gigsOpen = open;
+    if (open) this.gigsOpenedAt = performance.now();
+    this.gigsEl.classList.toggle('ui-hidden', !open);
+  }
+
+  /** Fills the Gigs panel: active quest banner, next side mission and the current generated gig. */
+  renderGigs(v: GigsView): void {
+    this.gigsMoneyEl.textContent = String(Math.floor(v.money));
+    this.gigsLevelEl.textContent = `LVL ${v.gigLevel + 1} · ${v.gigLevel} done`;
+    this.gigsListEl.textContent = '';
+    // the tap/click that opened the panel lands on a button now under the finger — ignore that ghost click
+    const fresh = (): boolean => performance.now() - this.gigsOpenedAt > 350;
+
+    if (v.active) {
+      const box = document.createElement('div');
+      box.className = 'gig-active';
+      const info = document.createElement('div');
+      info.className = 'gig-info';
+      const b = document.createElement('b');
+      b.textContent = `▶ ACTIVE ${v.active.gig ? 'GIG' : 'SIDE'}: ${v.active.title}`;
+      const i = document.createElement('i');
+      i.textContent = v.active.obj;
+      info.append(b, i);
+      const ab = document.createElement('button');
+      ab.type = 'button';
+      ab.className = 'gig-abandon';
+      ab.textContent = '✕ CHHODO';
+      ab.addEventListener('click', () => {
+        if (fresh()) this.onGigsAbandon?.();
+      });
+      box.append(info, ab);
+      this.gigsListEl.appendChild(box);
+    }
+
+    const addSec = (label: string, meta: string): void => {
+      const d = document.createElement('div');
+      d.className = 'gig-sec';
+      const s = document.createElement('span');
+      s.textContent = meta;
+      d.append(label, s);
+      this.gigsListEl.appendChild(d);
+    };
+
+    const addRow = (r: GigRow, reroll: boolean): void => {
+      const row = document.createElement('div');
+      row.className = 'gig-row' + (v.active ? ' cant' : '');
+      const em = document.createElement('span');
+      em.className = 'tx-emoji';
+      em.textContent = r.emoji;
+      const info = document.createElement('span');
+      info.className = 'gig-info';
+      const nm = document.createElement('b');
+      nm.textContent = r.title;
+      const sub = document.createElement('i');
+      sub.textContent = `${r.giver} · ${r.blurb}`;
+      info.append(nm, sub);
+      const right = document.createElement('span');
+      right.className = 'gig-right';
+      const rw = document.createElement('b');
+      rw.className = 'gig-reward';
+      rw.textContent = `Ĝ$ ${r.reward}`;
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'gig-go';
+      go.textContent = 'START ▶';
+      if (!v.active) {
+        go.addEventListener('click', () => {
+          if (fresh()) this.onGigsStart?.(r.kind);
+        });
+      }
+      right.append(rw, go);
+      if (reroll) {
+        const rr = document.createElement('button');
+        rr.type = 'button';
+        rr.className = 'gig-reroll';
+        rr.title = 'Naya gig generate karo';
+        rr.textContent = '🔀';
+        if (!v.active) {
+          rr.addEventListener('click', () => {
+            if (fresh()) this.onGigsReroll?.();
+          });
+        }
+        right.append(rr);
+      }
+      row.append(em, info, right);
+      this.gigsListEl.appendChild(row);
+    };
+
+    addSec('🎯 SIDE MISSIONS', `${v.sideDone}/${v.sideTotal} complete`);
+    if (v.side) {
+      addRow(v.side, false);
+    } else {
+      const done = document.createElement('div');
+      done.className = 'gig-empty';
+      done.textContent = '✅ Saare side missions complete! Ab endless Ghop Gigs khelo.';
+      this.gigsListEl.appendChild(done);
+    }
+    addSec('🎲 GHOP GIGS · AUTO-GENERATED', `LVL ${v.gigLevel + 1} · ${v.gigLevel} done`);
+    addRow(v.gig, true);
   }
 
   private buildFullMap(

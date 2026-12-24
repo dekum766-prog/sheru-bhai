@@ -27,8 +27,8 @@ export class MarkerSystem {
   list: MarkerSpec[] = [];
   private slots: MarkerSlot[] = [];
 
-  constructor(scene: THREE.Scene) {
-    for (let i = 0; i < 4; i++) {
+  constructor(scene: THREE.Scene, slots = 4) {
+    for (let i = 0; i < slots; i++) {
       const root = new THREE.Group();
       const mRing = new THREE.MeshBasicMaterial({ color: 0xffc93c, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
       const mDisc = new THREE.MeshBasicMaterial({ color: 0xffc93c, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -147,6 +147,14 @@ export class Goon {
     this.rig.root.position.set(this.x, 0, this.z);
     this.rig.root.rotation.set(0, this.startYaw, 0);
     this.flashGem.visible = false;
+  }
+
+  /** Places the goon (hidden until now, or already downed) at an arbitrary spot and starts the chase. */
+  activateAt(x: number, z: number): void {
+    this.hx = x;
+    this.hz = z;
+    this.startYaw = Math.atan2(-x, -z);
+    this.activate();
   }
 
   /** Stands the goon back up at its home spot, visible and idle (waiting to notice the player). */

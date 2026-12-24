@@ -7,9 +7,10 @@ import { POI, WORLD, DISTRICTS, districtAt, districtNameAt } from './world/layou
 import { Outskirts, regionName } from './world/outskirts';
 import { PlayerController } from './game/player';
 import { MarkerSystem, Goon, MarkerSpec } from './game/actors';
-import { Hud, DialogueLine, MinimapData, TaxiDest } from './game/hud';
+import { Hud, DialogueLine, MinimapData, TaxiDest, GigRow, GigsView } from './game/hud';
 import { Weapons, WEAPON_ORDER, WeaponDef, WeaponId } from './game/weapons';
-import { loadSave, writeSave, SaveData } from './game/save';
+import { loadSave, writeSave, SaveData, MAIN_MISSION_COUNT } from './game/save';
+import { SIDE_QUESTS, generateGig, QuestDef, QuestPt } from './game/quests';
 
 type GameState = 'menu' | 'playing' | 'dialogue' | 'celebrate';
 
@@ -23,6 +24,23 @@ const COL_OGGY = 0x3f9be0;
 const COL_SHARMA = 0x57d68a;
 const COL_GOON = 0xff4a3d;
 const COL_RED = 0xff3b2f;
+const COL_SIDE = 0x4fd1c5;
+const COL_GIG = 0xc084fc;
+const COL_CP = 0x64b5ff;
+
+/** Runtime state of the active side mission / generated gig. */
+interface SideRun {
+  def: QuestDef;
+  step: number;
+  kills: number;
+  timer: number;
+  countdown: boolean;
+  cp: number; // race: 0 = heading to start gate, 1.. = racing
+  rx: number;
+  rz: number;
+  rpts: QuestPt[]; // resolved race checkpoints
+  goonsOn: boolean;
+}
 
 /** Goon hit volumes + framing for the aim UI. */
 const GOON_CHEST_Y = 1.15;
@@ -89,9 +107,12 @@ export class Game {
   private player: PlayerController;
   private outskirts!: Outskirts;
   private markers: MarkerSystem;
+  private sideMarkers!: MarkerSystem;
   private goons: Goon[] = [];
   private streetGoons: Goon[] = [];
   private streetRespawn: number[] = [];
+  private questGoons: Goon[] = [];
+  private sideGoons: Goon[] = [];
   private weapons: Weapons;
   private hud: Hud;
 
@@ -101,6 +122,7 @@ export class Game {
   private raf = 0;
   private mapOpen = false;
   private taxiOpen = false;
+  private gigsOpen = false;
   private tmpMuzzle = new THREE.Vector3();
   private tmpEnd = new THREE.Vector3();
   private tmpOrigin = new THREE.Vector3();
@@ -120,11 +142,20 @@ export class Game {
   private saved: SaveData | null = null;
 
   // mission runtime
-  private mIdx = 0; // 1, 2, 3 or 0 for free roam / none
+  private mIdx = 0; // story mission 1..MAIN_MISSION_COUNT or 0 for free roam / none
   private mStage = 0;
   private md: Record<string, number | boolean> = {};
+  private racePts: QuestPt[] = [];
   private curPrompt: Prompt | null = null;
   private promptDist = 0;
+
+  // side missions + auto-generated gigs
+  private sideDone = 0;
+  private gigLevel = 0;
+  private gigSeed = 101;
+  private gigOffer!: QuestDef;
+  private sideQuest: SideRun | null = null;
+  private sideObjCur = '';
 
   // combat helpers
   private swingOn = false;
@@ -174,6 +205,7 @@ export class Game {
     this.city = buildCity(this.scene);
     this.hud = new Hud(low, this.city.colliders);
     this.markers = new MarkerSystem(this.scene);
+    this.sideMarkers = new MarkerSystem(this.scene, 6);
     this.player = new PlayerController(this.scene, this.camera, this.input, this.audio, this.city.colliders);
     this.weapons = new Weapons(this.scene, this.audio, this.player.rig.armL);
     this.outskirts = new Outskirts(this.scene, this.city.colliders, this.player, { low });
@@ -186,17 +218,28 @@ export class Game {
       (g) => new Goon(this.scene, g.x, g.z, Math.atan2(-g.x, -g.z), this.city.colliders)
     );
     this.streetRespawn = this.streetGoons.map(() => -1);
+    this.questGoons = [0, 1, 2, 3].map(() => new Goon(this.scene, 0, 0, 0, this.city.colliders));
+    this.sideGoons = [0, 1, 2, 3].map(() => new Goon(this.scene, 0, 0, 0, this.city.colliders));
+    this.gigOffer = generateGig(this.gigSeed, this.gigLevel);
 
     this.hud.onSlotClick = (slot) => this.selectWeapon(WEAPON_ORDER[slot]);
     this.hud.onMapClose = () => this.setMapOpen(false);
     this.hud.onTaxiOpen = () => this.setTaxiOpen(true);
     this.hud.onTaxiPick = (id) => this.taxiTravel(id);
     this.hud.onTaxiClose = () => this.setTaxiOpen(false);
+    this.hud.onGigsOpen = () => {
+      if (this.state === 'playing') this.setGigsOpen(!this.gigsOpen);
+    };
+    this.hud.onGigsClose = () => this.setGigsOpen(false);
+    this.hud.onGigsStart = (kind) => this.startSideQuest(kind);
+    this.hud.onGigsReroll = () => this.rerollGig();
+    this.hud.onGigsAbandon = () => this.abandonSideQuest();
     this.hud.onCelebrateVideoFail = () => this.audio.playJingle();
     window.addEventListener('keydown', (e) => {
       if (e.code !== 'Escape') return;
       if (this.mapOpen) this.setMapOpen(false);
       else if (this.taxiOpen) this.setTaxiOpen(false);
+      else if (this.gigsOpen) this.setGigsOpen(false);
     });
 
     this.input.onAnyGesture = () => this.audio.ensure();
@@ -207,7 +250,7 @@ export class Game {
     this.saved = loadSave();
     if (this.saved) {
       btnContinue.classList.remove('ui-hidden');
-      const label = this.saved.mission >= 3 ? 'CONTINUE · FREE ROAM' : `CONTINUE · MISSION ${this.saved.mission + 1}`;
+      const label = this.saved.mission >= MAIN_MISSION_COUNT ? 'CONTINUE · FREE ROAM' : `CONTINUE · MISSION ${this.saved.mission + 1}`;
       btnContinue.textContent = `${label} · Ĝ$${this.saved.money}`;
     }
     btnStart.addEventListener('click', () => {
@@ -267,13 +310,17 @@ export class Game {
     this.time += dt;
 
     if (this.input.consume('map') && this.state === 'playing' && !this.taxiOpen) this.toggleMap();
+    if (this.input.consume('gigs') && this.state === 'playing' && !this.mapOpen) {
+      if (this.gigsOpen) this.setGigsOpen(false);
+      else this.setGigsOpen(true);
+    }
     if (this.input.consume('taxi') && this.state === 'playing' && !this.mapOpen) {
       if (this.taxiOpen) this.setTaxiOpen(false);
       else this.setTaxiOpen(true);
     }
     if (this.taxiOpen && !this.isInAuto()) this.setTaxiOpen(false);
 
-    const active = this.state === 'playing' && !this.mapOpen && !this.taxiOpen;
+    const active = this.state === 'playing' && !this.mapOpen && !this.taxiOpen && !this.gigsOpen;
     const p = this.player;
     this.input.setLockAllowed(active);
     this.hud.setLockHint(active && !this.input.locked && !this.input.touchMode);
@@ -296,6 +343,7 @@ export class Game {
     this.city.update(dt, this.time, p.x, p.z);
     this.outskirts.update(dt, this.time, p.x, p.z);
     this.markers.update(dt, this.time);
+    this.sideMarkers.update(dt, this.time);
     // keep the sun + its shadow frustum centred on the player so shadows work across the whole expanded map
     this.sun.position.set(p.x - 60, 45, p.z + 20);
     this.sun.target.position.set(p.x, 0, p.z);
@@ -366,7 +414,7 @@ export class Game {
   }
 
   private allGoons(): Goon[] {
-    return this.goons.concat(this.streetGoons);
+    return this.goons.concat(this.streetGoons, this.questGoons, this.sideGoons);
   }
 
   private mapData(): MinimapData {
@@ -377,7 +425,7 @@ export class Game {
       pz: p.z,
       yaw: p.yaw,
       vehicles: p.vehicles.map((v) => ({ x: v.x, z: v.z, ridden: p.riding === v, kind: v.def.kind })),
-      markers: this.markers.list,
+      markers: this.markers.list.concat(this.sideMarkers.list),
       goons: this.allGoons()
         .filter((g) => g.state !== 'ko' && g.rig.root.visible)
         .map((g) => ({ x: g.x, z: g.z, active: g.state === 'chase' })),
@@ -392,7 +440,10 @@ export class Game {
 
   private setMapOpen(open: boolean): void {
     if (this.state !== 'playing') open = false;
-    if (open && this.taxiOpen) this.setTaxiOpen(false);
+    if (open) {
+      if (this.taxiOpen) this.setTaxiOpen(false);
+      if (this.gigsOpen) this.setGigsOpen(false);
+    }
     if (this.mapOpen === open) return;
     this.mapOpen = open;
     this.hud.showFullMap(open);
@@ -407,6 +458,10 @@ export class Game {
   }
 
   private setTaxiOpen(open: boolean): void {
+    if (open) {
+      if (this.gigsOpen) this.setGigsOpen(false);
+      if (this.mapOpen) this.setMapOpen(false);
+    }
     if (!this.isInAuto() || this.mapOpen) open = false;
     if (this.taxiOpen === open) return;
     this.taxiOpen = open;
@@ -480,6 +535,247 @@ export class Game {
     this.hud.toast(`🛺 Ghop Auto Taxi — ${d.name} pahunch gaye! −Ĝ$${fare}`, 2.4);
   }
 
+  /* ================= GHOP GIGS PANEL (side missions + generated gigs) ================= */
+  private setGigsOpen(open: boolean): void {
+    if (this.state !== 'playing') open = false;
+    if (open) {
+      if (this.mapOpen) this.setMapOpen(false);
+      if (this.taxiOpen) this.setTaxiOpen(false);
+    }
+    if (this.gigsOpen === open) return;
+    this.gigsOpen = open;
+    this.hud.showGigs(open);
+    this.audio.sfx('click');
+    if (open) this.hud.renderGigs(this.gigsView());
+  }
+
+  private rowOf(def: QuestDef, kind: 'side' | 'gig'): GigRow {
+    return { kind, emoji: def.emoji, title: def.title, giver: def.giver, blurb: def.blurb, reward: def.reward };
+  }
+
+  private gigsView(): GigsView {
+    const q = this.sideQuest;
+    return {
+      money: this.money,
+      sideDone: this.sideDone,
+      sideTotal: SIDE_QUESTS.length,
+      side: this.sideDone < SIDE_QUESTS.length ? this.rowOf(SIDE_QUESTS[this.sideDone], 'side') : null,
+      gig: this.rowOf(this.gigOffer, 'gig'),
+      gigLevel: this.gigLevel,
+      active: q ? { title: q.def.title, obj: this.sideObjCur || q.def.steps[q.step].label, gig: q.def.gig } : null,
+    };
+  }
+
+  private refreshGigOffer(): void {
+    this.gigOffer = generateGig(this.gigSeed, this.gigLevel);
+    if (this.gigsOpen) this.hud.renderGigs(this.gigsView());
+  }
+
+  private rerollGig(): void {
+    if (this.sideQuest) return;
+    this.gigSeed = (Math.imul(this.gigSeed, 1664525) + 1013904223) >>> 0;
+    this.refreshGigOffer();
+    this.hud.renderGigs(this.gigsView());
+    this.audio.sfx('click');
+    this.save();
+  }
+
+  private startSideQuest(kind: 'side' | 'gig'): void {
+    if (this.state !== 'playing' || this.sideQuest) return;
+    const def = kind === 'side' ? SIDE_QUESTS[this.sideDone] : this.gigOffer;
+    if (!def) return;
+    this.setGigsOpen(false);
+    this.audio.sfx('click');
+    this.openDialogue(def.intro, () => {
+      this.sideQuest = { def, step: 0, kills: 0, timer: 0, countdown: false, cp: 0, rx: 0, rz: 0, rpts: [], goonsOn: false };
+      this.sideEnterStep();
+      this.audio.sfx('pickup');
+      this.hud.toast(`${def.emoji} ${def.title} shuru! Side objective mission bar mein dekho.`, 2.6);
+    });
+  }
+
+  private abandonSideQuest(): void {
+    if (!this.sideQuest) return;
+    this.sideQuest = null;
+    this.sideMarkers.set([]);
+    this.sideGoons.forEach((g) => g.deactivate());
+    this.hud.setSideQuest(null, '');
+    this.audio.sfx('click');
+    this.hud.toast('🏳️ Side mission chhod diya — G dabao kabhi bhi wapas lene ke liye', 2.2);
+    if (this.gigsOpen) this.hud.renderGigs(this.gigsView());
+  }
+
+  /** Resolves the coordinates for the current step (clear spots for reach/race targets, spawns goons). */
+  private sideEnterStep(): void {
+    const q = this.sideQuest;
+    if (!q) return;
+    const st = q.def.steps[q.step];
+    q.kills = 0;
+    q.goonsOn = false;
+    this.sideGoons.forEach((g) => g.deactivate());
+    if (st.kind === 'reach') {
+      const s = this.clearNear(st.x, st.z, 1.5);
+      q.rx = s.x;
+      q.rz = s.z;
+      q.timer = st.timer ?? 0;
+      q.countdown = !!st.timer;
+    } else if (st.kind === 'kill') {
+      const s = this.clearNear(st.x, st.z, 1.5);
+      q.rx = s.x;
+      q.rz = s.z;
+      this.spawnSideGoons(this.ringSpots(s.x, s.z, st.count, st.spread ?? 7));
+      q.goonsOn = true;
+      this.audio.sfx('hit');
+      this.hud.toast(`${st.count} goons aa gaye! Goli: LMB / FIRE · Slap: F`, 2.4);
+    } else {
+      q.rpts = st.pts.map((pt) => this.clearNear(pt.x, pt.z, 1.5));
+      q.cp = 0;
+      q.timer = st.time;
+      q.countdown = false;
+    }
+  }
+
+  private sideReachDone(): void {
+    const q = this.sideQuest;
+    if (!q) return;
+    const st = q.def.steps[q.step];
+    if (st.kind !== 'reach') return;
+    if (q.step >= q.def.steps.length - 1) {
+      this.completeSideQuest();
+      return;
+    }
+    if (st.pickup) this.hud.toast(st.pickup, 2.4);
+    this.audio.sfx('pickup');
+    q.step += 1;
+    this.sideEnterStep();
+  }
+
+  private completeSideQuest(): void {
+    const q = this.sideQuest;
+    if (!q) return;
+    this.sideQuest = null;
+    this.sideMarkers.set([]);
+    this.sideGoons.forEach((g) => g.deactivate());
+    this.hud.setSideQuest(null, '');
+    const def = q.def;
+    if (def.gig) {
+      this.money += def.reward;
+      this.gigLevel += 1;
+      this.gigSeed = (Math.imul(this.gigSeed, 1664525) + 1013904223) >>> 0;
+      this.hud.setMoney(this.money, true);
+      this.refreshGigOffer();
+      this.audio.sfx('deliver');
+      this.audio.playJingle();
+      this.hud.toast(`✅ Gig complete! +Ĝ$${def.reward} · Naya gig ready — G dabao`, 3);
+      this.save();
+    } else {
+      this.sideDone = Math.min(SIDE_QUESTS.length, this.sideDone + 1);
+      this.audio.sfx('deliver');
+      this.passSideMission(def);
+    }
+  }
+
+  /** Side missions celebrate like story missions but never touch the story progress. */
+  private passSideMission(def: QuestDef): void {
+    this.setMapOpen(false);
+    if (this.taxiOpen) this.setTaxiOpen(false);
+    if (this.gigsOpen) this.setGigsOpen(false);
+    this.money += def.reward;
+    this.state = 'celebrate';
+    this.curPrompt = null;
+    this.hud.setPrompt(null);
+    this.hud.setMoney(this.money, true);
+    this.save();
+    this.hud.showCelebrate(def.reward, def.giver, () => {
+      this.state = 'playing';
+      this.hud.toast(`🎯 Side mission complete! ${this.sideDone}/${SIDE_QUESTS.length} — G dabao agla dekho`, 2.8);
+    });
+  }
+
+  /** Runs every frame while playing: ticks timers, markers, prompts and step transitions of the side quest. */
+  private updateSideQuest(dt: number): void {
+    const q = this.sideQuest;
+    if (!q) {
+      this.hud.setSideQuest(null, '');
+      this.sideMarkers.set([]);
+      return;
+    }
+    const p = this.player;
+    const st = q.def.steps[q.step];
+    const col = q.def.gig ? COL_GIG : COL_SIDE;
+    const mk: MarkerSpec[] = [];
+    let obj = st.label;
+    if (st.kind === 'reach') {
+      if (q.countdown && st.timer) {
+        q.timer -= dt;
+        if (q.timer <= 0) {
+          q.timer = st.timer;
+          this.hud.toast(`⏱ Time out! Naya ${st.timer}s ka chance — jaldi bhaag!`, 2.4);
+          this.audio.sfx('hurt');
+        }
+        obj = `${st.label} — ⏱ ${Math.ceil(q.timer)}s`;
+      }
+      if (st.needVehicle && !p.inVehicle) obj += ' — gaadi se';
+      else if (st.needFoot && p.inVehicle) obj += ' — gaadi se utro';
+      mk.push({ x: q.rx, z: q.rz, color: col });
+      const d = Math.hypot(p.x - q.rx, p.z - q.rz);
+      if (d < st.r && (!st.needVehicle || p.inVehicle) && (!st.needFoot || !p.inVehicle)) {
+        this.consider(q.rx, q.rz, st.r, st.prompt ?? 'Yahan pahuncho', () => this.sideReachDone());
+      }
+    } else if (st.kind === 'kill') {
+      obj = `${st.label} (${q.kills}/${st.count})`;
+      for (const g of this.sideGoons) if (g.state === 'chase') mk.push({ x: g.x, z: g.z, color: COL_GOON });
+      if (q.kills >= st.count) {
+        if (q.step >= q.def.steps.length - 1) {
+          this.sideObjCur = obj;
+          this.completeSideQuest();
+          return;
+        }
+        this.sideGoons.forEach((g) => g.deactivate());
+        this.audio.sfx('pickup');
+        q.step += 1;
+        this.sideEnterStep();
+      }
+    } else {
+      const n = q.rpts.length;
+      if (q.cp === 0) {
+        obj = `Start gate pahuncho — ${st.label}`;
+        mk.push({ x: q.rpts[0].x, z: q.rpts[0].z, color: col });
+        if (Math.hypot(p.x - q.rpts[0].x, p.z - q.rpts[0].z) < st.r) {
+          q.cp = 1;
+          q.timer = st.time;
+          q.countdown = true;
+          this.audio.sfx('jump');
+          this.hud.toast(`⏱ ${st.time} second — GO GO GO!`, 2.2);
+        }
+      } else {
+        q.timer -= dt;
+        if (q.timer <= 0) {
+          q.timer = st.time;
+          q.cp = 1;
+          this.hud.toast('⏱ Time out! Checkpoint 1 se restart!', 2.4);
+          this.audio.sfx('hurt');
+        }
+        obj = `${st.label} — checkpoint ${q.cp}/${n - 1} — ⏱ ${Math.ceil(q.timer)}s`;
+        for (let i = q.cp; i < Math.min(n, q.cp + 3); i++) mk.push({ x: q.rpts[i].x, z: q.rpts[i].z, color: i === q.cp ? col : COL_CP });
+        const c = q.rpts[q.cp];
+        if (Math.hypot(p.x - c.x, p.z - c.z) < st.r) {
+          this.audio.sfx('pickup');
+          q.cp += 1;
+          if (q.cp >= n) {
+            this.sideObjCur = obj;
+            this.completeSideQuest();
+            return;
+          }
+          this.hud.toast(`Checkpoint ${q.cp}/${n - 1}!`, 1.3);
+        }
+      }
+    }
+    this.sideObjCur = obj;
+    this.sideMarkers.set(mk);
+    this.hud.setSideQuest(`${q.def.gig ? '🎲 GIG' : '🎯 SIDE'} · ${q.def.title}`, obj);
+  }
+
   /* ================= GAMEPLAY (state === 'playing') ================= */
   private gameplay(dt: number, hitPhase: boolean): void {
     const p = this.player;
@@ -537,6 +833,7 @@ export class Game {
     this.curPrompt = null;
     this.promptDist = 1e9;
     this.updateMission(dt);
+    this.updateSideQuest(dt);
 
     if (!this.curPrompt) {
       if (p.inVehicle && p.riding) {
@@ -804,6 +1101,23 @@ export class Game {
       } else {
         this.hud.toast(`Goon down (${md.ko}/3)! + Ĝ$${GOON_REWARD}`, 1.8);
       }
+    } else if (this.questGoons.includes(g)) {
+      const md = this.md as { kills?: number; killTarget?: number };
+      if (md.killTarget && md.killTarget > 0) {
+        md.kills = (md.kills ?? 0) + 1;
+        this.hud.toast(`Goon down (${md.kills}/${md.killTarget})! + Ĝ$${GOON_REWARD}`, 1.8);
+      } else {
+        this.hud.toast(`Goon down! + Ĝ$${GOON_REWARD} · Ammo bonus`, 1.8);
+      }
+    } else if (this.sideGoons.includes(g)) {
+      const q = this.sideQuest;
+      const st = q ? q.def.steps[q.step] : null;
+      if (q && st && st.kind === 'kill' && q.goonsOn) {
+        q.kills += 1;
+        this.hud.toast(`Goon down (${q.kills}/${st.count})! + Ĝ$${GOON_REWARD}`, 1.8);
+      } else {
+        this.hud.toast(`Goon down! + Ĝ$${GOON_REWARD} · Ammo bonus`, 1.8);
+      }
     } else {
       this.hud.toast(`Goon down! + Ĝ$${GOON_REWARD} · Ammo bonus`, 1.8);
     }
@@ -898,16 +1212,83 @@ export class Game {
     this.mStage = 0;
     this.markers.set([]);
     this.hud.setTimer(null);
+    this.racePts = [];
     if (n === 1) this.md = { oggy: false, sharma: false };
     else if (n === 2) this.md = { timer: 0 };
     else if (n === 3) {
       this.md = { ko: 0, bulldozeT: -1 };
       this.resetGoons();
+    } else if (n >= 4) {
+      this.md = { kills: 0, killTarget: 0, timer: 0, cp: 0, x: 0, z: 0, bx: 0, bz: 0, cx: 0, cz: 0 };
+      if (n === 4) this.setSpot('x', -170, -170);
+      else if (n === 5) {
+        this.setSpot('x', 76, -186);
+        this.setSpot('b', 170, -189);
+      } else if (n === 6) {
+        this.setSpot('x', 170, -46);
+        this.setSpot('b', 170, 50);
+        this.setSpot('c', -180, 182);
+      } else if (n === 7) {
+        this.setSpot('x', -56, 193);
+        this.setSpot('b', -171, -60);
+      } else if (n === 8) this.setSpot('x', -171, -60);
+      else if (n === 9) {
+        this.setSpot('x', -180, 182);
+        this.racePts = [this.clearNear(-112, 112, 1.5), this.clearNear(-112, -40, 1.5), this.clearNear(-56, -188, 1.5)];
+      } else if (n === 10) this.setSpot('x', -176, 30);
+      else if (n === 11) this.setSpot('x', 56, 171);
+      else if (n === 12) this.setSpot('x', -2, -6);
     }
   }
 
   private resetGoons(): void {
     for (const g of this.goons) g.deactivate();
+  }
+
+  /** Clear spot near (x, z) for mission targets; far-outskirts points (beach) are used as-is. */
+  private clearNear(x: number, z: number, margin = 1.4): { x: number; z: number } {
+    if (Math.abs(x) > WORLD.bound - 4 || Math.abs(z) > WORLD.bound - 4 || x > WORLD.waterX - 3.5) return { x, z };
+    return this.findClearSpot(x, z, margin) ?? { x, z };
+  }
+
+  private setSpot(prefix: 'x' | 'b' | 'c', tx: number, tz: number): void {
+    const s = this.clearNear(tx, tz, 1.5);
+    const kx = prefix === 'x' ? 'x' : prefix === 'b' ? 'bx' : 'cx';
+    const kz = prefix === 'x' ? 'z' : prefix === 'b' ? 'bz' : 'cz';
+    this.md[kx] = s.x;
+    this.md[kz] = s.z;
+  }
+
+  private ringSpots(cx: number, cz: number, n: number, rad: number): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.5;
+      out.push(this.clearNear(cx + Math.cos(a) * rad, cz + Math.sin(a) * rad, 0.9));
+    }
+    return out;
+  }
+
+  /** Places the shared quest-goon pool (hidden goons are deactivated). */
+  private spawnQuestGoons(spots: { x: number; z: number }[]): void {
+    for (let i = 0; i < this.questGoons.length; i++) {
+      const g = this.questGoons[i];
+      if (i < spots.length) g.activateAt(spots[i].x, spots[i].z);
+      else g.deactivate();
+    }
+  }
+
+  private liveQuestGoonMarkers(): MarkerSpec[] {
+    const mk: MarkerSpec[] = [];
+    for (const g of this.questGoons) if (g.state === 'chase') mk.push({ x: g.x, z: g.z, color: COL_GOON });
+    return mk;
+  }
+
+  private spawnSideGoons(spots: { x: number; z: number }[]): void {
+    for (let i = 0; i < this.sideGoons.length; i++) {
+      const g = this.sideGoons[i];
+      if (i < spots.length) g.activateAt(spots[i].x, spots[i].z);
+      else g.deactivate();
+    }
   }
 
   private updateMission(dt: number): void {
@@ -1093,6 +1474,438 @@ export class Game {
         }
         break;
       }
+
+      /* ---------- ACT 2 ---------- */
+      case 4: {
+        const md = this.md as { kills: number; killTarget: number; x: number; z: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Duck City Audit', p.inVehicle ? 'Duck City pahuncho — gaadi se utro' : 'Doanld Duck ke office pahuncho — Duck City');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(md.x, md.z, 7, 'Doanld Duck se milo', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Doanld Duck', text: 'Sheru! Doanld Duck bol raha hoon. You are hired! ...matlab, tumse kaam karwana hai.' },
+                  { speaker: 'Doanld Duck', text: 'Mere Duck City tower pe teen goons ghus gaye hain. Fired karo sabko!' },
+                  { speaker: 'Sheru Bhai', text: 'Duck City ka audit? Sheru Bhai ke liye yeh sirf warm-up hai.' },
+                ],
+                () => {
+                  this.spawnQuestGoons(this.ringSpots(md.x, md.z, 3, 7));
+                  md.kills = 0;
+                  md.killTarget = 3;
+                  this.mStage = 1;
+                  this.audio.sfx('hit');
+                  this.hud.toast('Goons aa gaye! Goli: LMB / FIRE · Slap: F', 2.6);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Duck City Audit', `Duck City ke goons ko giro (${md.kills}/3)`);
+          this.markers.set(this.liveQuestGoonMarkers());
+          if (md.kills >= md.killTarget) {
+            md.killTarget = 0;
+            this.spawnQuestGoons([]);
+            this.mStage = 2;
+            this.openDialogue(
+              [{ speaker: 'Doanld Duck', text: 'Duck City saaf! You are hired... matlab, promoted! Rakh lo 500 Ghop Ghop Dollars.' }],
+              () => this.passMission(500, 'Doanld Duck', 4, () => this.startMission(5))
+            );
+          }
+        }
+        break;
+      }
+
+      case 5: {
+        const md = this.md as { timer: number; x: number; z: number; bx: number; bz: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('TuskX Test Drive', 'TuskX Rocket Nagar pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          this.consider(md.x, md.z, 8, 'Elon Rusk ka call lo', () => {
+            this.openDialogue(
+              [
+                { speaker: 'Elon Rusk', text: 'Sheru! TuskX Robo-taxi prototype Gigafactory le jaana hai — Mars pe launch se pehle test drive.' },
+                { speaker: 'Elon Rusk', text: 'Gaadi mein baitho aur 35 second mein Gigafactory pahuncho. Late hue toh launch postponed!' },
+              ],
+              () => {
+                md.timer = 35;
+                this.mStage = 1;
+                this.audio.sfx('jump');
+                this.hud.toast('⏱ 35 second! Gaadi pakdo aur Gigafactory bhaago!', 2.6);
+              }
+            );
+          });
+        } else if (this.mStage === 1) {
+          let obj = 'Gaadi pakdo — timer gaadi mein baithte hi shuru hoga';
+          this.hud.setTimer(null);
+          if (p.inVehicle) {
+            md.timer -= dt;
+            if (md.timer <= 0) {
+              md.timer = 35;
+              this.hud.toast('⏱ Time out! Naya 35s ka chance — jaldi bhaag!', 2.4);
+              this.audio.sfx('hurt');
+            }
+            obj = `Robo-taxi Gigafactory le jao — ⏱ ${Math.ceil(md.timer)}s`;
+            this.hud.setTimer(md.timer);
+          }
+          this.hud.setMission('TuskX Test Drive', obj);
+          this.markers.set([{ x: md.bx, z: md.bz, color: COL_GOLD }]);
+          this.consider(md.bx, md.bz, 9, 'Prototype Gigafactory pe drop karo', () => {
+            this.hud.setTimer(null);
+            this.openDialogue(
+              [{ speaker: 'Elon Rusk', text: 'Test drive successful! Ab yeh Robo-taxi Mars pe chalegi... ya Mars pe bhi traffic jam hoga. Rakh lo 600 Ghop Ghop Dollars!' }],
+              () => this.passMission(600, 'Elon Rusk', 5, () => this.startMission(6))
+            );
+          });
+        }
+        break;
+      }
+
+      case 6: {
+        const md = this.md as { x: number; z: number; bx: number; bz: number; cx: number; cz: number; timer: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Ghotam Port Heist', 'Ghotam Port (Cargo Docks) pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          this.consider(md.x, md.z, 8, 'Ghotam Adani se baat karo', () => {
+            this.openDialogue(
+              [
+                { speaker: 'Ghotam Adani', text: 'Sheru Bhai! Ghotam Port ka ek container warehouse mein hai — Suckercuck Colony pahunchna chahiye.' },
+                { speaker: 'Ghotam Adani', text: 'Container uthao aur 60 second mein Suckercuck pahuncha do. Late hue toh demurrage lagega!' },
+              ],
+              () => {
+                this.mStage = 1;
+                this.audio.sfx('jump');
+                this.hud.toast('Container Port ke warehouse mein hai — wahan se uthao!', 2.4);
+              }
+            );
+          });
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Ghotam Port Heist', 'Port warehouse se container uthao');
+          this.markers.set([{ x: md.bx, z: md.bz, color: COL_GOLD }]);
+          this.consider(md.bx, md.bz, 7, 'Container uthao', () => {
+            this.audio.sfx('pickup');
+            md.timer = 60;
+            this.mStage = 2;
+            this.audio.sfx('jump');
+            this.hud.toast('Container utha liya! Ab Suckercuck Colony — ⏱ 60 second!', 2.6);
+          });
+        } else if (this.mStage === 2) {
+          md.timer -= dt;
+          if (md.timer <= 0) {
+            md.timer = 60;
+            this.hud.toast('⏱ Time out! Naya 60s ka chance — jaldi bhaag!', 2.4);
+            this.audio.sfx('hurt');
+          }
+          this.hud.setMission('Ghotam Port Heist', `Container Suckercuck Colony pahunchao — ⏱ ${Math.ceil(md.timer)}s`);
+          this.hud.setTimer(md.timer);
+          this.markers.set([{ x: md.cx, z: md.cz, color: COL_GOLD }]);
+          this.consider(md.cx, md.cz, 9, 'Container drop karo', () => {
+            this.hud.setTimer(null);
+            this.openDialogue(
+              [{ speaker: 'Ghotam Adani', text: 'Container time pe pahunch gaya! Ghotam Port ka naya record. Rakh lo 750 Ghop Ghop Dollars!' }],
+              () => this.passMission(750, 'Ghotam Adani', 6, () => this.startMission(7))
+            );
+          });
+        }
+        break;
+      }
+
+      case 7: {
+        const md = this.md as { kills: number; killTarget: number; x: number; z: number; bx: number; bz: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Sarkar Chowk Showdown', p.inVehicle ? 'Sarkar Chowk pahuncho — gaadi se utro' : 'Sarkar Chowk pahuncho — Yogi Zi ke goons');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(md.x, md.z, 8, 'Sarkar Chowk pahuncho', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Radio', text: '...Yeh Yogi Zi ka elaan hai. Sarkar Chowk pe Vikas ko rokne ki koshish ho rahi hai.' },
+                  { speaker: 'Yogi Zi', text: 'Chaar goons bhejo! Sheru Bhai ko dekho... aur uska turban bhi utaar lo!' },
+                  { speaker: 'Sheru Bhai', text: 'Turban? Isse pehle ki tumhara Vikas shuru ho, tumhare goons khatam.' },
+                ],
+                () => {
+                  this.spawnQuestGoons(this.ringSpots(md.x, md.z, 4, 8));
+                  md.kills = 0;
+                  md.killTarget = 4;
+                  this.mStage = 1;
+                  this.audio.sfx('hit');
+                  this.hud.toast('Chaar goons aa gaye! Goli: LMB / FIRE · Slap: F', 2.6);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Sarkar Chowk Showdown', `Yogi Zi ke goons ko giro (${md.kills}/4)`);
+          this.markers.set(this.liveQuestGoonMarkers());
+          if (md.kills >= md.killTarget) {
+            md.killTarget = 0;
+            this.spawnQuestGoons([]);
+            this.mStage = 2;
+            this.audio.sfx('deliver');
+            this.hud.toast('Chaar goons saaf! Ab yeh "vikas ka bill" Mota Mahal le jao.', 2.6);
+          }
+        } else if (this.mStage === 2) {
+          this.hud.setMission('Sarkar Chowk Showdown', 'Yogi Zi ka "bill" Mota Mahal pahunchao');
+          this.markers.set([{ x: md.bx, z: md.bz, color: COL_GOLD }]);
+          this.consider(md.bx, md.bz, 8, 'Mota Bhai ko report karo', () => {
+            this.openDialogue(
+              [
+                { speaker: 'Mota Bhai', text: 'Arre yeh toh Yogi Zi ka hisaab hai! Sarkar Chowk ka bill Mota Mahal mein? Nice.' },
+                { speaker: 'Mota Bhai', text: 'Rakh lo 900 Ghop Ghop Dollars, beta. 6G ke naam pe!' },
+              ],
+              () => this.passMission(900, 'Mota Bhai', 7, () => this.startMission(8))
+            );
+          });
+        }
+        break;
+      }
+
+      case 8: {
+        const md = this.md as { x: number; z: number; timer: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Mota Mahal 6G Launch', 'Mota Mahal pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          this.consider(md.x, md.z, 8, 'Mota Bhai se milo', () => {
+            this.openDialogue(
+              [
+                { speaker: 'Mota Bhai', text: 'Sheru beta! Mota Mahal ka 6G launch aaj hai — par gift box Chai Chowk ke tapri pe reh gaya!' },
+                { speaker: 'Mota Bhai', text: 'Jaldi se uthao aur 38 second mein yahan laao. Mota Bhai ka time bahut keemti hai.' },
+              ],
+              () => {
+                this.mStage = 1;
+                this.audio.sfx('jump');
+                this.hud.toast('Gift box Chai Chowk ke tapri pe hai — bhaago!', 2.4);
+              }
+            );
+          });
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Mota Mahal 6G Launch', 'Chai Chowk se gift box uthao');
+          this.markers.set([{ x: POI.tapriFront.x, z: POI.tapriFront.z, color: COL_GOLD }]);
+          this.consider(POI.tapriFront.x, POI.tapriFront.z, 4.5, 'Gift box uthao', () => {
+            this.audio.sfx('pickup');
+            md.timer = 38;
+            this.mStage = 2;
+            this.audio.sfx('jump');
+            this.hud.toast('Gift box utha liya! Ab Mota Mahal — ⏱ 38 second!', 2.6);
+          });
+        } else if (this.mStage === 2) {
+          md.timer -= dt;
+          if (md.timer <= 0) {
+            md.timer = 38;
+            this.hud.toast('⏱ Time out! Naya 38s ka chance — jaldi bhaag!', 2.4);
+            this.audio.sfx('hurt');
+          }
+          this.hud.setMission('Mota Mahal 6G Launch', `Gift box Mota Mahal pahunchao — ⏱ ${Math.ceil(md.timer)}s`);
+          this.hud.setTimer(md.timer);
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          this.consider(md.x, md.z, 8, 'Gift box Mota Bhai ko do', () => {
+            this.hud.setTimer(null);
+            this.openDialogue(
+              [{ speaker: 'Mota Bhai', text: '6G connect ho gaya! Launch successful! Rakh lo 1000 Ghop Ghop Dollars — Mota Bhai khush hai!' }],
+              () => this.passMission(1000, 'Mota Bhai', 8, () => this.startMission(9))
+            );
+          });
+        }
+        break;
+      }
+
+      case 9: {
+        const md = this.md as { x: number; z: number; timer: number; cp: number };
+        const cps = this.racePts;
+        if (this.mStage === 0) {
+          this.hud.setMission('Suckercuck Data Drop', p.inVehicle ? 'Suckercuck Colony pahuncho — gaadi se utro' : 'Suckercuck Colony pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(md.x, md.z, 8, 'Mark Suckercuck se baat karo', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Mark Suckercuck', text: 'Sheru! Sabse bada data-drop Suckercuck se Nividiya Nagar jaana hai — Jensen Bhau ke paas.' },
+                  { speaker: 'Mark Suckercuck', text: 'Start gate cross karte hi 60 second ka timer. Checkpoints cross karte hue Nividiya pahuncho — warna data leak!' },
+                ],
+                () => {
+                  md.cp = 0;
+                  md.timer = 60;
+                  this.mStage = 1;
+                  this.audio.sfx('jump');
+                  this.hud.toast('Start gate (West Ring corner) pe pahuncho — phir ⏱ 60 second!', 2.6);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          if (md.cp === 0) {
+            this.hud.setMission('Suckercuck Data Drop', 'Start gate pe pahuncho — phir ⏱ 60s timer');
+            const mk: MarkerSpec[] = [];
+            for (let i = 0; i < cps.length; i++) mk.push({ x: cps[i].x, z: cps[i].z, color: i === 0 ? COL_GOLD : COL_OGGY });
+            this.markers.set(mk);
+            const gate = cps[0];
+            if (Math.hypot(p.x - gate.x, p.z - gate.z) < 11) {
+              md.cp = 1;
+              md.timer = 60;
+              this.audio.sfx('jump');
+              this.hud.toast('⏱ 60 second — GO! Nividiya ki taraf bhaago!', 2.2);
+            }
+          } else {
+            md.timer -= dt;
+            if (md.timer <= 0) {
+              md.timer = 60;
+              md.cp = 1;
+              this.hud.toast('⏱ Time out! Checkpoint 1 se restart!', 2.4);
+              this.audio.sfx('hurt');
+            }
+            const total = cps.length - 1;
+            this.hud.setMission('Suckercuck Data Drop', `Data Nividiya pahunchao — checkpoint ${md.cp}/${total} — ⏱ ${Math.ceil(md.timer)}s`);
+            this.hud.setTimer(md.timer);
+            const mk: MarkerSpec[] = [];
+            for (let i = md.cp; i < Math.min(cps.length, md.cp + 3); i++) mk.push({ x: cps[i].x, z: cps[i].z, color: i === md.cp ? COL_GOLD : COL_OGGY });
+            this.markers.set(mk);
+            const c = cps[md.cp];
+            if (Math.hypot(p.x - c.x, p.z - c.z) < 11) {
+              this.audio.sfx('pickup');
+              md.cp += 1;
+              if (md.cp >= cps.length) {
+                this.hud.setTimer(null);
+                this.mStage = 2;
+                this.openDialogue(
+                  [{ speaker: 'Jensen Bhau', text: 'Data mil gaya! Jensen Bhau ka naya model aur bhi tez chalega. Rakh lo 1200 Ghop Ghop Dollars — intelligence ka koi shortcut nahi hota!' }],
+                  () => this.passMission(1200, 'Jensen Bhau', 9, () => this.startMission(10))
+                );
+              } else {
+                this.hud.toast(`Checkpoint ${md.cp}/${total}!`, 1.3);
+              }
+            }
+          }
+        }
+        break;
+      }
+
+      case 10: {
+        const md = this.md as { kills: number; killTarget: number; x: number; z: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Vantara Zoo Breakout', p.inVehicle ? 'Bhot Mota Mahal pahuncho — gaadi se utro' : 'Bhot Mota Mahal pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(md.x, md.z, 8, 'Bhot Mota Bhai se milo', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Bhot Mota Bhai', text: 'Sheru beta! Vantara Vatika ke gate se teen goons ghus gaye hain — sher, hathi, sab dare hue hain!' },
+                  { speaker: 'Sheru Bhai', text: 'Sheru Bhai hi asli sher hai. Main dekhta hoon.' },
+                ],
+                () => {
+                  this.spawnQuestGoons(this.ringSpots(md.x, md.z, 3, 8));
+                  md.kills = 0;
+                  md.killTarget = 3;
+                  this.mStage = 1;
+                  this.audio.sfx('hit');
+                  this.hud.toast('Goons aa gaye! Goli: LMB / FIRE · Slap: F', 2.6);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Vantara Zoo Breakout', `Vantara Vatika ke goons ko giro (${md.kills}/3)`);
+          this.markers.set(this.liveQuestGoonMarkers());
+          if (md.kills >= md.killTarget) {
+            md.killTarget = 0;
+            this.spawnQuestGoons([]);
+            this.mStage = 2;
+            this.openDialogue(
+              [{ speaker: 'Bhot Mota Bhai', text: 'Zoo safe! Sher, hathi aur... mera wallet, sab khush hain. Rakh lo 1300 Ghop Ghop Dollars!' }],
+              () => this.passMission(1300, 'Bhot Mota Bhai', 10, () => this.startMission(11))
+            );
+          }
+        }
+        break;
+      }
+
+      case 11: {
+        const md = this.md as { kills: number; killTarget: number; x: number; z: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Stadium Siege', p.inVehicle ? 'Papa Jack se baat karo — gaadi se utro' : 'Papa Jack se baat karo');
+          this.markers.set([{ x: POI.papaJack.x, z: POI.papaJack.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(POI.papaJack.x, POI.papaJack.z, 3.7, 'Papa Jack se baat karo', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Papa Jack', text: 'Beta, bada problem! Ghop Cricket Stadium mein final match chal raha hai aur Yogi Zi ke goons stadium gher rahe hain.' },
+                  { speaker: 'Radio', text: '...Stadium mein aaj ka final: Ghop XI vs Chai Chowk Challengers. Par ticket counter pe goons ka kabza hai!' },
+                  { speaker: 'Papa Jack', text: 'Stadium jaao, goons ko giro aur match bachao. Ghop Ghop Dollars ka double bonus milega!' },
+                ],
+                () => {
+                  this.mStage = 1;
+                  this.audio.sfx('jump');
+                  this.hud.toast('Ghop Cricket Stadium bhaago — goons wahi hain!', 2.4);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Stadium Siege', 'Ghop Cricket Stadium pahuncho');
+          this.markers.set([{ x: md.x, z: md.z, color: COL_GOLD }]);
+          this.consider(md.x, md.z, 9, 'Stadium pahuncho', () => {
+            this.spawnQuestGoons(this.ringSpots(md.x, md.z, 4, 8));
+            md.kills = 0;
+            md.killTarget = 4;
+            this.mStage = 2;
+            this.audio.sfx('hit');
+            this.hud.toast('Chaar goons stadium pe! Goli: LMB / FIRE · Slap: F', 2.6);
+          });
+        } else if (this.mStage === 2) {
+          this.hud.setMission('Stadium Siege', `Stadium ke goons ko giro (${md.kills}/4)`);
+          this.markers.set(this.liveQuestGoonMarkers());
+          if (md.kills >= md.killTarget) {
+            md.killTarget = 0;
+            this.spawnQuestGoons([]);
+            this.mStage = 3;
+            this.openDialogue(
+              [
+                { speaker: 'Radio', text: '...Aur SIXER! Ghop XI jeet gayi! Stadium ke bahar goons saaf — Sheru Bhai ka shukriya!' },
+                { speaker: 'Papa Jack', text: 'Stadium bach gaya, beta. Rakh lo 1600 Ghop Ghop Dollars. Ab ek aakhri kaam — Big Boss Club.' },
+              ],
+              () => this.passMission(1600, 'Papa Jack', 11, () => this.startMission(12))
+            );
+          }
+        }
+        break;
+      }
+
+      /* ---------- ACT 3 ---------- */
+      case 12: {
+        const md = this.md as { kills: number; killTarget: number; x: number; z: number };
+        if (this.mStage === 0) {
+          this.hud.setMission('Big Boss: Final Over', p.inVehicle ? 'Papa Jack se baat karo — gaadi se utro' : 'Papa Jack se baat karo');
+          this.markers.set([{ x: POI.papaJack.x, z: POI.papaJack.z, color: COL_GOLD }]);
+          if (!p.inVehicle) {
+            this.consider(POI.papaJack.x, POI.papaJack.z, 3.7, 'Papa Jack se baat karo', () => {
+              this.openDialogue(
+                [
+                  { speaker: 'Papa Jack', text: 'Sheru! Big Boss Club ke chaar goons Chai Chowk gher rahe hain — saare district bosses ne haath mila liye hain.' },
+                  { speaker: 'Radio', text: '...Yeh Big Boss ka final over hai. Sheru Bhai ko out karna hai. Ghop Ghop City ki satta daanv pe hai.' },
+                  { speaker: 'Sheru Bhai', text: 'Turban pehna hai toh ghabrana kya? Aao, final over khelte hain!' },
+                ],
+                () => {
+                  this.spawnQuestGoons(this.ringSpots(md.x, md.z, 4, 7));
+                  md.kills = 0;
+                  md.killTarget = 4;
+                  this.mStage = 1;
+                  this.audio.sfx('hit');
+                  this.hud.toast('Big Boss ke 4 goons aa gaye! Goli: LMB / FIRE · Slap: F', 2.6);
+                }
+              );
+            });
+          }
+        } else if (this.mStage === 1) {
+          this.hud.setMission('Big Boss: Final Over', `Big Boss ke goons ko giro (${md.kills}/4)`);
+          this.markers.set(this.liveQuestGoonMarkers());
+          if (md.kills >= md.killTarget) {
+            md.killTarget = 0;
+            this.spawnQuestGoons([]);
+            this.mStage = 2;
+            this.passMission(2500, 'Papa Jack', 12, () => this.finishStory());
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -1132,11 +1945,19 @@ export class Game {
     this.openDialogue(
       [
         { speaker: 'Papa Jack', text: 'Ha! Dekha? Ghop Ghop City mein bulldozer bhi reverse chalta hai!' },
-        {
-          speaker: 'Papa Jack',
-          text: 'Act 1 — Chai Chowk ab tumhara hai. Par asli khel toh ab shuru hoga: Mota Mahal, Big Boss Club aur Ghotam Port ke kaale dhandhe.',
-        },
-        { speaker: 'Papa Jack', text: 'Woh kahani agle Act mein... Tab tak free roam karo, street goons aur logon ko giro aur Ghop Ghop Dollars kamao!' },
+        { speaker: 'Papa Jack', text: 'Act 1 — Chai Chowk ab tumhara hai. Par asli khel toh ab shuru hoga: Duck City, TuskX, Ghotam Port aur Mota Mahal.' },
+        { speaker: 'Papa Jack', text: 'Pehla kaam: Duck City jaao, Doanld Duck tumhe hire karna chahta hai. Aur haan — G dabao toh Ghop Gigs (side missions + endless gigs) bhi milte hain!' },
+      ],
+      () => this.startMission(4)
+    );
+  }
+
+  private finishStory(): void {
+    this.openDialogue(
+      [
+        { speaker: 'Papa Jack', text: 'Sheru! Big Boss ke saare goons saaf. Ghop Ghop City ke saare district ab tumhare naam pe hain!' },
+        { speaker: 'Radio', text: '...Yeh Ghop FM 91.1 hai. Breaking news: Sheru Bhai — Ghop Ghop City ke naye Big Boss. Turban Turban!' },
+        { speaker: 'Papa Jack', text: 'Ab free roam karo, beta. Ghop Gigs (G) endless hain — naye auto-generated kaam hamesha milte rahenge!' },
       ],
       () => this.freeRoam()
     );
@@ -1148,16 +1969,17 @@ export class Game {
     this.md = {};
     this.markers.set([]);
     this.hud.setTimer(null);
-    this.hud.setMission('Free Roam — Demo Complete', `Ghop Ghop City ghoomo — goons (Ĝ$${GOON_REWARD}) aur logon (Ĝ$${PED_REWARD}) ko giro, Ĝ$ kamao`);
+    this.hud.setMission('Free Roam — Ghop Ghop City', `G (Ghop Gigs) se endless gigs + side missions karo · street goons (Ĝ$${GOON_REWARD}) aur log (Ĝ$${PED_REWARD}) giro`);
     this.spawnStreetGoons();
     this.save();
-    this.hud.toast('Act 1 complete! Free roam + street goons unlocked 🎉', 2.6);
+    this.hud.toast('Story complete! Free roam + endless Ghop Gigs unlocked 🎉', 2.8);
   }
 
   /* ================= FLOW ================= */
   private openDialogue(lines: DialogueLine[], onDone?: () => void): void {
     this.setMapOpen(false);
     if (this.taxiOpen) this.setTaxiOpen(false);
+    if (this.gigsOpen) this.setGigsOpen(false);
     this.state = 'dialogue';
     this.curPrompt = null;
     this.hud.setPrompt(null);
@@ -1171,6 +1993,7 @@ export class Game {
   private passMission(reward: number, giver: string, completed: number, next: () => void): void {
     this.setMapOpen(false);
     if (this.taxiOpen) this.setTaxiOpen(false);
+    if (this.gigsOpen) this.setGigsOpen(false);
     this.completed = Math.max(this.completed, completed);
     this.money += reward;
     this.state = 'celebrate';
@@ -1187,14 +2010,22 @@ export class Game {
   }
 
   private save(): void {
-    const data: SaveData = { money: this.money, mission: this.completed };
+    const data: SaveData = { money: this.money, mission: this.completed, side: this.sideDone, gigLevel: this.gigLevel, gigSeed: this.gigSeed };
     this.saved = data;
     writeSave(data);
   }
 
   private resetWorldForProgress(): void {
     this.goons.forEach((g) => g.deactivate());
+    this.questGoons.forEach((g) => g.deactivate());
+    this.sideGoons.forEach((g) => g.deactivate());
     this.hideStreetGoons();
+    this.sideQuest = null;
+    this.sideObjCur = '';
+    this.sideMarkers.set([]);
+    this.hud.setSideQuest(null, '');
+    this.gigsOpen = false;
+    this.hud.showGigs(false);
     this.mapOpen = false;
     this.hud.showFullMap(false);
     this.taxiOpen = false;
@@ -1223,6 +2054,10 @@ export class Game {
   private startNewGame(): void {
     this.money = 0;
     this.completed = 0;
+    this.sideDone = 0;
+    this.gigLevel = 0;
+    this.gigSeed = ((Date.now() % 900000) | 0) + 101;
+    this.refreshGigOffer();
     this.player.hp = this.player.maxHp;
     this.resetWorldForProgress();
     this.player.placeAt(POI.spawn.x, POI.spawn.z, POI.spawn.yaw);
@@ -1248,14 +2083,16 @@ export class Game {
     }
     this.money = s.money;
     this.completed = s.mission;
+    this.sideDone = s.side ?? 0;
+    this.gigLevel = s.gigLevel ?? 0;
+    this.gigSeed = s.gigSeed && s.gigSeed > 0 ? s.gigSeed : ((Date.now() % 900000) | 0) + 101;
+    this.refreshGigOffer();
     this.player.hp = this.player.maxHp;
     this.resetWorldForProgress();
     this.player.placeAt(POI.spawn.x, POI.spawn.z, POI.spawn.yaw);
     this.enterPlay();
     this.hud.toast('Welcome back, Sheru Bhai! 🦁', 2.2);
-    if (this.completed === 0) this.startMission(1);
-    else if (this.completed === 1) this.startMission(2);
-    else if (this.completed === 2) this.startMission(3);
+    if (this.completed < MAIN_MISSION_COUNT) this.startMission(this.completed + 1);
     else this.freeRoam();
   }
 }

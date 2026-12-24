@@ -17,6 +17,7 @@
           <canvas id="minimap" width="140" height="140"></canvas>
           <div id="district-tag">CHAI CHOWK</div>
           <div id="map-chip">MAP <kbd>M</kbd></div>
+          <button id="gigs-chip" type="button" title="Ghop Gigs — side missions + auto-generated gigs">📋 GIGS <kbd>G</kbd></button>
         </div>
 
         <div id="currency">
@@ -29,6 +30,10 @@
           <div id="mission-title">Chai, Tapri aur Turban</div>
           <div id="mission-obj">—</div>
           <div id="mission-timer" class="ui-hidden">45</div>
+          <div id="side-bar" class="ui-hidden">
+            <div id="side-title"></div>
+            <div id="side-obj"></div>
+          </div>
         </div>
 
         <div id="weapon-hud">
@@ -122,6 +127,19 @@
         </div>
       </div>
 
+      <!-- ===== GHOP GIGS (SIDE MISSIONS + GENERATED GIGS) ===== -->
+      <div id="gigs" class="ui-hidden">
+        <div id="gigs-card">
+          <div id="gigs-head">
+            <div id="gigs-title">📋 GHOP GIGS <span>· side missions + auto-generated gigs</span></div>
+            <button id="gigs-close">✕ CLOSE</button>
+          </div>
+          <div id="gigs-wallet">Wallet: Ĝ$ <b id="gigs-money">0</b> · Gig <b id="gigs-level">LVL 1 · 0 done</b></div>
+          <div id="gigs-list"></div>
+          <div id="gigs-foot"><kbd>G</kbd> / <kbd>Esc</kbd> = close · 🔀 = naya random gig · game paused</div>
+        </div>
+      </div>
+
       <!-- ===== DIALOGUE ===== -->
       <div id="dialogue" class="ui-hidden">
         <div id="dlg-card">
@@ -166,9 +184,9 @@
             <button id="btn-fs" class="ghost-btn" type="button">⛶ FULLSCREEN</button>
           </div>
           <div id="menu-hint">
-            WASD move · LMB shoot + cursor lock (phir mouse = look) · RMB aim / lock-on · 1-4 weapons · R reload · F turban-slap · E interact / vehicle · Space jump · Shift sprint · M full map · Ghop Auto mein T = Auto Taxi fast-travel (Ĝ$ fare) · Heli: hold Space up / Shift down · Hold FIRE (touch) = aim + auto lock
+            WASD move · LMB shoot + cursor lock (phir mouse = look) · RMB aim / lock-on · 1-4 weapons · R reload · F turban-slap · E interact / vehicle · Space jump · Shift sprint · M full map · G Ghop Gigs (side missions + auto-generated gigs) · Ghop Auto mein T = Auto Taxi fast-travel (Ĝ$ fare) · Heli: hold Space up / Shift down · Hold FIRE (touch) = aim + auto lock
           </div>
-          <div id="menu-note">Act 1: Chai Chowk + 12 outer districts · Open world free roam · Best in fullscreen ⛶ · Sound on 🔊</div>
+          <div id="menu-note">Act 1–3: 12 main missions · 12 side missions · endless auto-generated Ghop Gigs · Chai Chowk + 12 outer districts · Sound on 🔊</div>
         </div>
       </div>
 

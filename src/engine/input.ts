@@ -1,4 +1,4 @@
-type Action = 'interact' | 'punch' | 'jump' | 'fire' | 'reload' | 'swap' | 'w1' | 'w2' | 'w3' | 'w4' | 'map' | 'taxi';
+type Action = 'interact' | 'punch' | 'jump' | 'fire' | 'reload' | 'swap' | 'w1' | 'w2' | 'w3' | 'w4' | 'map' | 'taxi' | 'gigs';
 
 /**
  * Keyboard + mouse + touch input.
@@ -172,6 +172,8 @@ export class Input {
       this.just.add('map');
     } else if (code === 'KeyT') {
       this.just.add('taxi');
+    } else if (code === 'KeyG') {
+      this.just.add('gigs');
     } else if (code === 'Digit1' || code === 'Numpad1') {
       this.just.add('w1');
     } else if (code === 'Digit2' || code === 'Numpad2') {
