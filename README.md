@@ -2,7 +2,7 @@
 
 An open-world comedy parody browser game (Three.js + Vite + TypeScript) playable on PC and phone. You are **Sheru Bhai** — a bulky white lion in a white suit with aviators and a gold chain — roaming a 13-district city of chaos, parodying every "big boss" you know.
 
-**Play now:** https://dekum69.github.io/sheru-bhai/
+**Play now:** https://dekum766-prog.github.io/sheru-bhai/
 
 ![Menu](docs/screenshot-menu.jpg)
 ![Gameplay](docs/screenshot-game.jpg)
@@ -49,7 +49,7 @@ Three.js, Vite, TypeScript. Everything is procedural: city geometry, characters,
 
 ## Deploy
 
-The live site at <https://dekum69.github.io/sheru-bhai/> is served by GitHub Pages from the `gh-pages` branch. To publish a new build:
+The live site at <https://dekum766-prog.github.io/sheru-bhai/> is served by GitHub Pages from the `gh-pages` branch. To publish a new build:
 
 ```bash
 npm run build
