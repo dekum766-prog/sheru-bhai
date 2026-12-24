@@ -1,5 +1,8 @@
 export const WORLD = {
   bound: 218,
+  /** Half-extent of the procedural outskirts (the authored city stays inside `bound`). */
+  far: 5200,
+  chunk: 108, // outskirts chunk size; city box (±216) is exactly 4×4 chunks
   mainHalf: 7, // main road along X spans z in [-7, 7]
   plazaR: 16,
   ringAt: 112, // Ghop Ring Road centre line (spans 105..119)

@@ -1,4 +1,5 @@
 import { POI, DISTRICTS, CRANES, SHIPS, WORLD, RING_ROAD_NAME } from '../world/layout';
+import { MapCard, regionName } from '../world/outskirts';
 import { rng } from '../engine/textures';
 import sheruImg from '../assets/portraits/sheru.jpg';
 import papaImg from '../assets/portraits/papa.jpg';
@@ -128,6 +129,8 @@ export class Hud {
   private mapCanvas = el<HTMLCanvasElement>('minimap');
   private mapCtx: CanvasRenderingContext2D;
   private staticMap: HTMLCanvasElement;
+  /** Procedural outskirts chunk cards (shared, mutated in place by the streamer). */
+  mapCards: MapCard[] = [];
 
   // weapon panel
   private weaponNameEl = el('weapon-name');
@@ -524,36 +527,19 @@ export class Hud {
     const rectW = (x0: number, z0: number, x1: number, z1: number) =>
       ctx.fillRect(P(x0), P(z0), (x1 - x0) * S, (z1 - z0) * S);
 
-    // base ground
+    // authored core only — clipped to the city box so procedural chunk cards show through elsewhere
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(P(-216), P(-216), 432 * S, 432 * S);
+    ctx.clip();
     ctx.fillStyle = '#2a3136';
-    ctx.fillRect(0, 0, W, W);
+    ctx.fillRect(P(-216), P(-216), 432 * S, 432 * S);
 
     // district lots
     for (const d of DISTRICTS) {
       ctx.fillStyle = d.color;
       rectW(d.rect[0], d.rect[1], d.rect[2], d.rect[3]);
     }
-
-    // sea + quay
-    const seaG = ctx.createLinearGradient(P(SEA), 0, W, 0);
-    seaG.addColorStop(0, '#3189b4');
-    seaG.addColorStop(1, '#1c5a86');
-    ctx.fillStyle = seaG;
-    ctx.fillRect(P(SEA), 0, W - P(SEA), W);
-    ctx.fillStyle = '#d9d6cc';
-    ctx.fillRect(P(SEA - 2), 0, 2 * S, W);
-    // a few wave ticks so the sea reads as water
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 1;
-    for (let wz = -MAP_HALF + 6; wz < MAP_HALF; wz += 9) {
-      const wx = SEA + 6 + ((wz * 7) % 36 + 36) % 36;
-      ctx.beginPath();
-      ctx.moveTo(P(wx), P(wz));
-      ctx.lineTo(P(wx + 4), P(wz));
-      ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(220, 245, 255, 0.6)';
-    ctx.fillRect(P(SEA), 0, 1.2, W);
 
     // sidewalks
     ctx.fillStyle = '#3d4750';
@@ -669,6 +655,28 @@ export class Hud {
     roadLabel(RING_ROAD_NAME, 0, 112, 0);
     roadLabel(RING_ROAD_NAME, 112, 56, -Math.PI / 2);
     roadLabel(RING_ROAD_NAME, -112, -56, -Math.PI / 2);
+    ctx.restore();
+
+    // sea + quay (Ghotam Sea runs past the authored map at every z)
+    const seaG = ctx.createLinearGradient(P(SEA), 0, W, 0);
+    seaG.addColorStop(0, '#3189b4');
+    seaG.addColorStop(1, '#1c5a86');
+    ctx.fillStyle = seaG;
+    ctx.fillRect(P(SEA), 0, W - P(SEA), W);
+    ctx.fillStyle = '#d9d6cc';
+    ctx.fillRect(P(SEA - 2), 0, 2 * S, W);
+    // a few wave ticks so the sea reads as water
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    for (let wz = -MAP_HALF + 6; wz < MAP_HALF; wz += 9) {
+      const wx = SEA + 6 + ((wz * 7) % 36 + 36) % 36;
+      ctx.beginPath();
+      ctx.moveTo(P(wx), P(wz));
+      ctx.lineTo(P(wx + 4), P(wz));
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(220, 245, 255, 0.6)';
+    ctx.fillRect(P(SEA), 0, 1.2, W);
     return c;
   }
 
@@ -684,10 +692,21 @@ export class Hud {
     ctx.beginPath();
     ctx.arc(R, R, 67, 0, Math.PI * 2);
     ctx.clip();
-    // background fill
-    ctx.fillStyle = '#20262b';
+    // background: open sea so the east edge stays blue beyond the authored map
+    ctx.fillStyle = '#2374a0';
     ctx.fillRect(0, 0, W, W);
-    // static map crop centred on player
+    const sx = (wx: number) => R + (wx - data.px) * s;
+    const sy = (wz: number) => R + (wz - data.pz) * s;
+    // procedural outskirts chunk cards around the player
+    for (const c of this.mapCards) {
+      const cx0 = sx(c.x0);
+      const cy0 = sy(c.z0);
+      const cw = (c.x1 - c.x0) * s;
+      const chh = (c.z1 - c.z0) * s;
+      if (cx0 > W + 2 || cy0 > W + 2 || cx0 + cw < -2 || cy0 + chh < -2) continue;
+      ctx.drawImage(c.canvas, cx0, cy0, cw, chh);
+    }
+    // static map crop centred on player (authored city only; transparent outside so the cards show)
     const srcW = W / zoom;
     ctx.drawImage(
       this.staticMap,
@@ -700,9 +719,6 @@ export class Hud {
       W,
       W
     );
-
-    const sx = (wx: number) => R + (wx - data.px) * s;
-    const sy = (wz: number) => R + (wz - data.pz) * s;
 
     // vehicles (only nearby ones clutter the zoomed minimap)
     for (const v of data.vehicles) {
@@ -847,9 +863,13 @@ export class Hud {
     const g = c.getContext('2d')!;
     const R = rng(4242);
 
-    // base ground
+    // authored city only — transparent outside the city box so the panned map shows chunk cards + open sea
     g.fillStyle = '#1c252b';
-    g.fillRect(0, 0, M, M);
+    g.fillRect(X(-216), Y(-216), 432 * F, 432 * F);
+    g.save();
+    g.beginPath();
+    g.rect(X(-216), Y(-216), 444 * F, 432 * F); // x up to 228 so the GHOTAM SEA labels sit on the water
+    g.clip();
 
     // faint city grid
     g.strokeStyle = 'rgba(255, 255, 255, 0.024)';
@@ -880,33 +900,12 @@ export class Hud {
       g.strokeRect(X(r[0]) + 1, Y(r[1]) + 1, (r[2] - r[0]) * F - 2, (r[3] - r[1]) * F - 2);
     }
 
-    // ---- Ghotam Sea (east edge) ----
-    const seaG = g.createLinearGradient(X(SEA), 0, M, 0);
-    seaG.addColorStop(0, '#338cb7');
-    seaG.addColorStop(0.45, '#2374a0');
-    seaG.addColorStop(1, '#164a74');
-    g.fillStyle = seaG;
-    g.fillRect(X(SEA), 0, M - X(SEA), M);
-    g.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-    g.lineWidth = 1.6;
-    g.lineCap = 'round';
-    for (let i = 0; i < 95; i++) {
-      const wx = SEA + 3.5 + R() * (EXT - SEA - 5);
-      const wz = -EXT + 2 + R() * (EXT * 2 - 4);
-      const w = 2.2 + R() * 3.2;
-      g.beginPath();
-      g.moveTo(X(wx), Y(wz));
-      g.quadraticCurveTo(X(wx + w / 2), Y(wz - 0.75), X(wx + w), Y(wz));
-      g.stroke();
-    }
-    g.lineCap = 'butt';
-    // quay strip + edge + foam
+    // ---- Ghotam Sea is painted live in drawFullMap (it runs past the authored map) ----
+    // quay strip + edge (clipped to the city box)
     g.fillStyle = '#d9d6cc';
     rectW(SEA - 2, -EXT, SEA, EXT);
     g.fillStyle = '#8f8b80';
-    g.fillRect(X(SEA - 2), 0, 1.5, M);
-    g.fillStyle = 'rgba(220, 245, 255, 0.55)';
-    g.fillRect(X(SEA), 0, 2, M);
+    g.fillRect(X(SEA - 2), Y(-EXT), 1.5, EXT * 2 * F);
 
     // ---- sidewalks (kerb bands) ----
     g.fillStyle = '#39434c';
@@ -1320,13 +1319,7 @@ export class Hud {
     label('GHOTAM SEA', 217, 0, 13, '#cdeeff', { weight: 700, rot: -Math.PI / 2 });
     label('GHOTAM SEA', 217, 104, 11, 'rgba(205, 238, 255, 0.8)', { weight: 700, rot: -Math.PI / 2 });
 
-    // soft vignette
-    const vg = g.createRadialGradient(M / 2, M / 2, M * 0.34, M / 2, M / 2, M * 0.74);
-    vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vg.addColorStop(1, 'rgba(0, 0, 0, 0.42)');
-    g.fillStyle = vg;
-    g.fillRect(0, 0, M, M);
-
+    g.restore();
     return c;
   }
 
@@ -1335,10 +1328,73 @@ export class Hud {
     const M = FULL_MAP_SIZE;
     const EXT = FULL_MAP_EXT;
     const F = M / (EXT * 2);
-    const X = (wx: number) => (wx + EXT) * F;
-    const Y = (wz: number) => (wz + EXT) * F;
+    // pan the map so the player stays in the centre, even deep in the procedural outskirts
+    const vx = data.px;
+    const vz = data.pz;
+    const X = (wx: number) => (wx - vx + EXT) * F;
+    const Y = (wz: number) => (wz - vz + EXT) * F;
     ctx.clearRect(0, 0, M, M);
-    ctx.drawImage(this.fullStaticMap, 0, 0);
+
+    // land backdrop + endless Ghotam Sea east of the quay
+    ctx.fillStyle = '#35412f';
+    ctx.fillRect(0, 0, M, M);
+    const seaX = X(WORLD.waterX);
+    if (seaX < M) {
+      const sx0 = Math.max(0, seaX);
+      const sg = ctx.createLinearGradient(sx0, 0, M, 0);
+      sg.addColorStop(0, '#338cb7');
+      sg.addColorStop(0.45, '#2374a0');
+      sg.addColorStop(1, '#164a74');
+      ctx.fillStyle = sg;
+      ctx.fillRect(sx0, 0, M - sx0, M);
+      if (seaX >= 0) {
+        ctx.fillStyle = 'rgba(220, 245, 255, 0.5)';
+        ctx.fillRect(seaX, 0, 2, M);
+      }
+    }
+
+    // procedural outskirts chunk cards (already loaded around the player)
+    for (const c of this.mapCards) {
+      const dx = X(c.x0);
+      const dy = Y(c.z0);
+      const dw = (c.x1 - c.x0) * F;
+      const dh = (c.z1 - c.z0) * F;
+      if (dx > M || dy > M || dx + dw < 0 || dy + dh < 0) continue;
+      ctx.drawImage(c.canvas, dx, dy, dw, dh);
+    }
+
+    // authored city, panned with the view
+    ctx.drawImage(this.fullStaticMap, X(-EXT), Y(-EXT));
+
+    // soft vignette
+    const vg = ctx.createRadialGradient(M / 2, M / 2, M * 0.34, M / 2, M / 2, M * 0.74);
+    vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vg.addColorStop(1, 'rgba(0, 0, 0, 0.42)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, M, M);
+
+    // outskirts region names (324 m cells that don't touch the authored city)
+    ctx.font = "900 15px 'Segoe UI', 'Trebuchet MS', sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    const REG = 324;
+    for (let rz = Math.floor((vz - EXT) / REG); rz <= Math.floor((vz + EXT) / REG); rz++) {
+      for (let rx = Math.floor((vx - EXT) / REG); rx <= Math.floor((vx + EXT) / REG); rx++) {
+        const rx0 = rx * REG;
+        const rz0 = rz * REG;
+        if (rx0 < 216 && rx0 + REG > -216 && rz0 < 216 && rz0 + REG > -216) continue;
+        const nm = regionName(rx0 + REG / 2, rz0 + REG / 2);
+        const lx = X(rx0 + REG / 2);
+        const ly = Y(rz0 + REG / 2);
+        if (lx < -90 || lx > M + 90 || ly < -20 || ly > M + 20) continue;
+        ctx.strokeStyle = 'rgba(10, 8, 5, 0.85)';
+        ctx.lineWidth = 4.5;
+        ctx.strokeText(nm, lx, ly);
+        ctx.fillStyle = '#ffe9b8';
+        ctx.fillText(nm, lx, ly);
+      }
+    }
     const now = performance.now();
 
     // bulldozer

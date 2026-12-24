@@ -246,7 +246,7 @@ export class Goon {
     this.z += this.kbz * dt;
     this.kbx = damp(this.kbx, 0, 6, dt);
     this.kbz = damp(this.kbz, 0, 6, dt);
-    const bound = WORLD.bound - 6;
+    const bound = WORLD.far - 6;
     this.x = clamp(this.x, -bound, bound);
     this.z = clamp(this.z, -bound, bound);
     resolveCircle(this, 0.5, this.colliders);

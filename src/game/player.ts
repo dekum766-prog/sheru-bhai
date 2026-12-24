@@ -309,12 +309,13 @@ export class PlayerController {
       this.grounded = true;
     }
 
-    // collide
-    const b = WORLD.bound - 1.2;
-    this.x = clamp(this.x, -b, b);
+    // collide (outskirts run `WORLD.far` metres; the Ghotam Sea always stops you on the east)
+    const b = WORLD.far - 1.2;
+    const bmax = Math.min(b, WORLD.waterX - 0.6);
+    this.x = clamp(this.x, -b, bmax);
     this.z = clamp(this.z, -b, b);
     resolveCircle(this, 0.45, this.colliders);
-    this.x = clamp(this.x, -b, b);
+    this.x = clamp(this.x, -b, bmax);
     this.z = clamp(this.z, -b, b);
 
     updateRig(this.rig, dt, this.moveAmt, time, this.sprintAmt);
@@ -350,8 +351,9 @@ export class PlayerController {
     v.x += Math.sin(v.yaw) * v.speed * dt;
     v.z += Math.cos(v.yaw) * v.speed * dt;
 
-    const b = WORLD.bound - 1.6;
-    v.x = clamp(v.x, -b, b);
+    const b = WORLD.far - 1.6;
+    const bmax = Math.min(b, WORLD.waterX - 0.6);
+    v.x = clamp(v.x, -b, bmax);
     v.z = clamp(v.z, -b, b);
     const px = v.x;
     const pz = v.z;
@@ -360,7 +362,7 @@ export class PlayerController {
       const moved = Math.hypot(v.x - px, v.z - pz);
       if (moved > 0.015) v.speed *= bike ? 0.45 : 0.4;
     }
-    v.x = clamp(v.x, -b, b);
+    v.x = clamp(v.x, -b, bmax);
     v.z = clamp(v.z, -b, b);
 
     if (heli) {
@@ -562,11 +564,12 @@ export class PlayerController {
     this.footBlob.visible = true;
     // land the vehicle's collider where it now sits, then push the player clear of it
     this.syncVehicle(v, 0, 0);
-    const b = WORLD.bound - 1.2;
-    this.x = clamp(this.x, -b, b);
+    const b = WORLD.far - 1.2;
+    const bmax = Math.min(b, WORLD.waterX - 0.6);
+    this.x = clamp(this.x, -b, bmax);
     this.z = clamp(this.z, -b, b);
     resolveCircle(this, 0.45, this.colliders);
-    this.x = clamp(this.x, -b, b);
+    this.x = clamp(this.x, -b, bmax);
     this.z = clamp(this.z, -b, b);
     this.yaw = v.yaw;
     this.rig.root.position.set(this.x, 0, this.z);
@@ -575,6 +578,19 @@ export class PlayerController {
 
   takeDamage(amount: number): void {
     this.hp = Math.max(0, this.hp - amount);
+  }
+
+  /** Registers streamed-in obstacles (procedural outskirts) with the camera boom check. */
+  addBlockers(cols: Collider[]): void {
+    for (const c of cols) {
+      if (c.maxX - c.minX >= 2.5 && c.maxZ - c.minZ >= 2.5) this.camBlockers.push(c);
+    }
+  }
+
+  /** Forgets streamed-out obstacles so unloaded chunks don't leak into `camBlockers`. */
+  removeBlockers(cols: Collider[]): void {
+    const gone = new Set(cols);
+    this.camBlockers = this.camBlockers.filter((c) => !gone.has(c));
   }
 
   /** Teleports the player on foot and snaps the camera behind them. */

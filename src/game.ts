@@ -4,6 +4,7 @@ import { GameAudio } from './engine/audio';
 import { clamp, rayAABB, raySphere } from './engine/collide';
 import { buildCity, City, Ped } from './world/city';
 import { POI, WORLD, DISTRICTS, districtAt, districtNameAt } from './world/layout';
+import { Outskirts, regionName } from './world/outskirts';
 import { PlayerController } from './game/player';
 import { MarkerSystem, Goon, MarkerSpec } from './game/actors';
 import { Hud, DialogueLine, MinimapData, TaxiDest } from './game/hud';
@@ -47,6 +48,12 @@ function autoFare(dist: number): number {
 /** How long after a shot the aim pose / over-the-shoulder camera stays up. */
 const FIRE_POSE_TIME = 0.55;
 
+/** District tag for the HUD: authored districts inside the city, comedic regions out in the outskirts. */
+function worldNameAt(x: number, z: number): string {
+  if (Math.abs(x) <= 216 && Math.abs(z) <= 216) return districtNameAt(x, z);
+  return regionName(x, z);
+}
+
 function enterFullscreen(): void {
   if (document.fullscreenElement) return;
   try {
@@ -80,6 +87,7 @@ export class Game {
   private audio = new GameAudio();
   private city: City;
   private player: PlayerController;
+  private outskirts!: Outskirts;
   private markers: MarkerSystem;
   private goons: Goon[] = [];
   private streetGoons: Goon[] = [];
@@ -139,7 +147,7 @@ export class Game {
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
     }
 
-    this.scene.fog = new THREE.Fog(0xf3b378, 90, 470);
+    this.scene.fog = new THREE.Fog(0xf3b378, low ? 55 : 85, low ? 250 : 420);
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 900);
 
     const hemi = new THREE.HemisphereLight(0xffd7a8, 0x7a5a4a, 1.05);
@@ -168,6 +176,8 @@ export class Game {
     this.markers = new MarkerSystem(this.scene);
     this.player = new PlayerController(this.scene, this.camera, this.input, this.audio, this.city.colliders);
     this.weapons = new Weapons(this.scene, this.audio, this.player.rig.armL);
+    this.outskirts = new Outskirts(this.scene, this.city.colliders, this.player, { low });
+    this.hud.mapCards = this.outskirts.cards;
 
     this.goons = POI.goons.map(
       (g) => new Goon(this.scene, g.x, g.z, Math.atan2(POI.spawn.x - g.x, POI.spawn.z - g.z), this.city.colliders)
@@ -284,6 +294,7 @@ export class Game {
 
     // ambient world
     this.city.update(dt, this.time, p.x, p.z);
+    this.outskirts.update(dt, this.time, p.x, p.z);
     this.markers.update(dt, this.time);
     // keep the sun + its shadow frustum centred on the player so shadows work across the whole expanded map
     this.sun.position.set(p.x - 60, 45, p.z + 20);
@@ -320,7 +331,7 @@ export class Game {
 
     // HUD
     if (this.state !== 'menu') {
-      this.hud.setDistrict(districtNameAt(p.x, p.z));
+      this.hud.setDistrict(worldNameAt(p.x, p.z));
       this.hud.setHp(p.hp, p.maxHp);
       const data = this.mapData();
       this.hud.drawMinimap(data);

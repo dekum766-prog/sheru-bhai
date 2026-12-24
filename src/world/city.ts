@@ -93,8 +93,8 @@ const AWNING_COLORS = [0xd93b3b, 0x2f9e5b, 0x2b6cb0, 0xe07b1f, 0x7c3aed];
 
 export function buildCity(scene: THREE.Scene): City {
   const colliders: Collider[] = [];
-  // Ghotam sea — blocks walking / driving into the water east of the quay
-  colliders.push({ minX: WORLD.waterX, maxX: WORLD.waterX + 60, minZ: -260, maxZ: 260 });
+  // Ghotam sea — blocks walking / driving into the water all along the eastern coast (city + outskirts)
+  colliders.push({ minX: WORLD.waterX, maxX: WORLD.waterX + 4000, minZ: -WORLD.far - 200, maxZ: WORLD.far + 200 });
   const R = rng(2026);
 
   /* ---------------- SKY & GROUND ---------------- */
@@ -121,7 +121,7 @@ export function buildCity(scene: THREE.Scene): City {
   scene.add(sun);
 
   const base = new THREE.Mesh(
-    new THREE.PlaneGeometry(1500, 1500),
+    new THREE.PlaneGeometry(16000, 16000),
     new THREE.MeshLambertMaterial({ color: 0xbf9c72 })
   );
   base.rotation.x = -Math.PI / 2;
@@ -554,6 +554,8 @@ export function buildCity(scene: THREE.Scene): City {
   };
 
   /* ---------------- DISTANT SKYLINE BACKDROP ---------------- */
+  // only a backdrop for the authored city: hidden once the player roams the outskirts
+  let skylineG: THREE.Group;
   {
     const skyCols = [0x8c6a8f, 0x9a6f7a, 0x7a6a9a, 0xa17a66, 0x6f6480, 0x8a748e];
     const byCol = new Map<number, MeshSpec[]>();
@@ -613,7 +615,9 @@ export function buildCity(scene: THREE.Scene): City {
     push(0x97796f, { g: sphere(8.4, 10, 8), m: sD, p: [sX, 50, sZ] });
     push(0xb79a86, { g: cyl(0.35, 0.6, 12, 6), m: sM, p: [sX, 62, sZ] });
 
-    byCol.forEach((specs) => scene.add(buildPart(specs)));
+    skylineG = new THREE.Group();
+    byCol.forEach((specs) => skylineG.add(buildPart(specs)));
+    scene.add(skylineG);
   }
 
   /* ---------------- OUTER DISTRICTS ---------------- */
@@ -621,6 +625,10 @@ export function buildCity(scene: THREE.Scene): City {
 
   /* ---------------- UPDATE ---------------- */
   const update = (dt: number, time: number, px: number, pz: number): void => {
+    // sky dome + sun follow the player so the horizon never ends
+    sky.position.set(px, 0, pz);
+    sun.position.set(px - 400, 132, pz + 212);
+    skylineG.visible = Math.abs(px) < 236 && Math.abs(pz) < 236;
     // traffic
     for (const t of traffic) {
       const wx = t.axis === 'x' ? t.pos : t.lane;
